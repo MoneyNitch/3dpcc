@@ -150,7 +150,7 @@ local directory; moving to another host requires copying it as well.
 Superadmins and custom roles with database-management permission can create and
 restore backups under **Settings → Database**. Each `.3dpcc` backup is encrypted
 with AES-256-GCM using a passphrase-derived key; choose a strong passphrase and
-store it separately because it cannot be recovered.
+store it separately because it cannot be recovered from the backup.
 
 The archive includes application settings, prints and cost inputs, saved 3D
 models, orders, users, password/API-key hashes and roles, Spoolman/FilaMan
@@ -160,6 +160,34 @@ replaces those application records and local files; the database connection
 configuration and environment variables of the current installation are not
 changed. Restoring replaces the user database too, so active sessions are invalidated and you must
 sign in again with an account from the backup.
+
+Enable daily automatic backups under **Settings → Database** by choosing a
+strong 12–256 character password. No server restart is needed. The password
+is encrypted in the local backup configuration with the existing `data/.dbkey`;
+it is never returned to the browser. Someone with access to both server files
+can recover it, so protect the data directory. Store the chosen password
+separately: it is needed to restore downloaded backups or reconfigure the
+application if the local encryption key is lost.
+
+Alternatively, set `AUTO_BACKUP_PASSPHRASE` in `.env.local` (or `.env` for
+Docker Compose) and restart. A password set in the web interface takes
+precedence over the environment variable. Without either, automatic backups
+remain disabled. The running server creates one encrypted backup at 03:00 in
+its local time zone and keeps the seven newest under `data/automatic-backups/`.
+If the server was stopped at
+03:00, it creates the latest missed backup after startup; it cannot recreate
+historical data from the period when the server was offline. The scheduler
+requires a continuously running server and is not suitable for serverless
+hosting. In Docker, set `TZ` in `.env` (for example `TZ=Europe/Berlin`) to
+choose the container's time zone.
+
+Database managers can view, download and restore these backups under
+**Settings → Database**. Restoring either an automatic or uploaded backup
+requires the password used to create that backup, including older passwords
+if it has changed. Store each passphrase
+and `AUTH_SECRET` securely outside the backup. Backups stored on the same
+server do not protect against failure or loss of that server: download and
+keep separate copies elsewhere.
 
 ### Background 3D calculation on slower systems
 
@@ -416,6 +444,8 @@ Roles are enforced server-side on pages, internal APIs and `/api/v1`, not
 just by hiding buttons. An active superadmin must always remain; your own
 account cannot be deleted, disabled, demoted or reset through user management.
 Viewer calculations remain interactive locally, but persistence is forbidden.
+In User management, creating and editing users opens a dialog with their role,
+status and password settings.
 
 To disable **all browser login and role checks**, set in `.env.local`:
 
@@ -461,6 +491,37 @@ secure cookies:
 AUTH_ORIGIN=https://3dpcc.example.com
 AUTH_COOKIE_SECURE=true
 ```
+
+For optional two-factor authentication, set a persistent secret of at least
+32 characters in `AUTH_SECRET`. Generate a random value with
+`node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
+Store it securely and separately from application backups: restoring `auth.db`
+requires the same secret to decrypt authenticator keys. If it is lost, use a
+recovery code or ask another superadmin to reset two-factor authentication.
+Recovery codes are single-use and should be stored securely. Restoring a backup
+restores its two-factor settings and recovery-code state: codes used after that
+backup can become valid again. Regenerate the recovery codes after a restore.
+
+Passkeys require a fixed `PASSKEY_ORIGIN` containing the public HTTPS origin
+without a path (or `http://localhost` for local development). It must match
+the browser's address and `AUTH_ORIGIN`; changing the host affects existing
+passkeys. The reverse proxy must provide HTTPS and secure cookies as above.
+
+Optional OpenID Connect uses environment variables `OIDC_ENABLED=true`,
+`OIDC_ORIGIN`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+Set `OIDC_ORIGIN` to the same public origin as `AUTH_ORIGIN` and register
+`<OIDC_ORIGIN>/api/auth/oidc/callback` as the provider's redirect URI.
+The issuer must be an HTTPS issuer URL and support PKCE with S256.
+`OIDC_CLIENT_AUTH` may be `client_secret_basic` (default),
+`client_secret_post`, or `none` for a public client. Existing accounts must be
+explicitly linked; they are never matched automatically by email. Setting
+`OIDC_AUTO_PROVISION=true` allows new identities to create Viewer accounts;
+it is disabled by default. An enabled local second factor is required after
+password, passkey and SSO login alike. Existing user-bound API keys are separate
+credentials and do not require a second factor.
+
+Set these variables in `.env.local` for npm or `.env` for Docker Compose and
+restart the application. Do not commit credentials or secrets.
 
 These variables **do not enable TLS by themselves**. Enable an HTTPS listener
 and a trusted certificate on your existing reverse proxy, redirect HTTP to HTTPS,
@@ -510,10 +571,12 @@ with an HTTP upstream does not cause a false warning.
 
 Without `AUTH_ORIGIN`, mutation requests must originate from the request
 host/protocol. Include the port if non-standard. HTTPS is required over
-untrusted networks. Docker Compose forwards all three auth variables from
+untrusted networks. Docker Compose forwards the auth variables from
 its `.env`. `AUTH_ENABLED` accepts only `true` or `false`; invalid values
 fail closed. Run `npm run test:auth` for authentication and route integration
-tests, and `npm run test:api` for legacy API regression tests.
+tests, and `npm run test:api` for legacy API regression tests. The local HTTPS
+OIDC integration test requires OpenSSL and reports a skip when it is unavailable;
+set `OPENSSL_BIN` if it is installed outside the system path.
 
 ### Customers and order workflow
 

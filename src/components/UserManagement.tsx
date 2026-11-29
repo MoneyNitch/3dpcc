@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useLocale } from "@/lib/locale";
 import { permissions, type AuthUser, type Permission, type Role } from "@/lib/auth/permissions";
-import type { ApiKeyView } from "@/lib/auth/store";
+import type { ApiKeyView, ManagedUser } from "@/lib/auth/store";
 import { passwordCharacterRules, passwordPolicyError, type PasswordPolicy } from "@/lib/auth/passwordPolicy";
 import { PasswordRequirements } from "./PasswordRequirements";
 import { HttpWarning } from "./HttpWarning";
 
-interface Overview { users: AuthUser[]; roles: Role[]; keys: ApiKeyView[]; passwordPolicy: PasswordPolicy }
+interface Overview { users: ManagedUser[]; roles: Role[]; keys: ApiKeyView[]; passwordPolicy: PasswordPolicy }
 const inputClass = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
 const buttonClass = "rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700";
 const sectionClass = "min-w-0 rounded-lg border border-slate-200 p-4 dark:border-slate-700";
@@ -35,18 +35,33 @@ export function UserManagement({ initial, actorId }: { initial: Overview; actorI
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const userDialog = useRef<HTMLDialogElement>(null);
+  const userDialogTitleId = useId();
 
-  async function send(input: object): Promise<boolean> {
+  useEffect(() => {
+    if (!userFormOpen || !userDialog.current) return;
+    const element = userDialog.current;
+    const previousOverflow = document.body.style.overflow;
+    element.showModal();
+    document.body.style.overflow = "hidden";
+    element.querySelector<HTMLInputElement>("input")?.focus();
+    return () => {
+      element.close();
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [userFormOpen]);
+
+  async function send(input: object, endpoint = "/api/users", success = t("auth.saved")): Promise<boolean> {
     setBusy(true); setError(""); setMessage(""); setToken("");
     try {
-      const response = await fetch("/api/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
       const body = await response.json();
       if (!response.ok) { setError(t(`auth.error.${body.error}`)); return false; }
       if (body.token) setToken(body.token);
       const refreshed = await fetch("/api/users", { cache: "no-store" });
       if (!refreshed.ok) throw new Error(`Reload failed (${refreshed.status}).`);
       setOverview(await refreshed.json());
-      setMessage(t("auth.saved"));
+      setMessage(success);
       return true;
     } catch (error) {
       console.error("User management request failed:", error);
@@ -55,7 +70,8 @@ export function UserManagement({ initial, actorId }: { initial: Overview; actorI
     } finally { setBusy(false); }
   }
   function resetUser() { setUserId(undefined); setUsername(""); setPassword(""); setRoleId("viewer"); setActive(true); setUserFormOpen(false); }
-  function editUser(user: AuthUser) { setUserId(user.id); setUsername(user.username); setRoleId(user.roleId); setActive(user.active); setPassword(""); setUserFormOpen(true); }
+  function closeUserDialog() { if (!busy) { resetUser(); setError(""); } }
+  function editUser(user: AuthUser) { setError(""); setMessage(""); setUserId(user.id); setUsername(user.username); setRoleId(user.roleId); setActive(user.active); setPassword(""); setUserFormOpen(true); }
   function resetRole() { setCustomId(undefined); setRoleName(""); setGrants([]); setRoleFormOpen(false); }
   function editRole(role: Role) { setCustomId(role.id); setRoleName(role.name); setGrants(role.permissions); setRoleFormOpen(true); }
   async function saveUser(event: React.FormEvent) {
@@ -75,7 +91,7 @@ export function UserManagement({ initial, actorId }: { initial: Overview; actorI
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("auth.rolesHelp")}</p>
       </header>
       <div className="flex flex-col gap-5">
-        {error && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
+        {error && !userFormOpen && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
         {message && <p role="status" className="text-sm font-medium text-green-700 dark:text-green-400">{message}</p>}
         <div className="grid gap-3 sm:grid-cols-3">
           {[
@@ -95,7 +111,7 @@ export function UserManagement({ initial, actorId }: { initial: Overview; actorI
               <h3 className="font-semibold text-slate-800 dark:text-slate-100">{t("auth.users")}</h3>
               <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{overview.users.length}</p>
             </div>
-            <button type="button" className={primaryButtonClass} onClick={() => { resetUser(); setUserFormOpen(true); }}>{t("auth.newUser")}</button>
+            <button type="button" className={primaryButtonClass} onClick={() => { resetUser(); setError(""); setMessage(""); setUserFormOpen(true); }}>{t("auth.newUser")}</button>
           </div>
           <div className="grid gap-3 lg:grid-cols-2">
             {overview.users.map((user) => <article key={user.id} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
@@ -104,7 +120,8 @@ export function UserManagement({ initial, actorId }: { initial: Overview; actorI
                   <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-orange-100 font-semibold text-orange-700 dark:bg-orange-950 dark:text-orange-300">{user.username.slice(0, 1).toUpperCase()}</span>
                   <div className="min-w-0">
                     <p className="truncate font-medium text-slate-800 dark:text-slate-100">{user.username}{user.id === actorId && <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">({t("auth.you")})</span>}</p>
-                    <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{overview.roles.find((role) => role.id === user.roleId)?.name ?? user.roleId}</p>
+                    <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{overview.roles.find((role) => role.id === user.roleId)?.name ?? user.roleId}
+                      {user.mfaEnabled && <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-xs font-medium text-green-800 dark:bg-green-950 dark:text-green-300">{t("auth.mfa.badge")}</span>}</p>
                   </div>
                 </div>
                 <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${user.active ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300" : "bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300"}`}>{t(user.active ? "auth.active" : "auth.inactive")}</span>
@@ -112,21 +129,34 @@ export function UserManagement({ initial, actorId }: { initial: Overview; actorI
               {user.mustChangePassword && <p className="mt-3 rounded-md bg-orange-50 px-2.5 py-1.5 text-xs font-medium text-orange-700 dark:bg-orange-950/40 dark:text-orange-300">{t("auth.changePending")}</p>}
               {user.id !== actorId && <div className="mt-3 flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-700">
                 <button type="button" className={buttonClass} onClick={() => editUser(user)}>{t("auth.edit")}</button>
+                {user.mfaEnabled && <button type="button" className={buttonClass} disabled={busy} onClick={() => { if (window.confirm(t("auth.mfa.confirmReset"))) void send({ action: "adminReset", userId: user.id }, "/api/auth/mfa", t("auth.mfa.resetDone")); }}>{t("auth.mfa.reset")}</button>}
                 <button type="button" className={`${buttonClass} text-red-600 dark:text-red-400`} onClick={() => { if (window.confirm(t("auth.confirmDelete"))) void send({ action: "deleteUser", id: user.id }); }}>{t("auth.delete")}</button>
               </div>}
             </article>)}
           </div>
-          {userFormOpen && <form onSubmit={saveUser} className="mt-4 grid gap-3 rounded-lg border border-orange-200 bg-orange-50/50 p-4 sm:grid-cols-2 dark:border-orange-900 dark:bg-orange-950/20">
-            <h3 className="font-semibold text-slate-800 dark:text-slate-100 sm:col-span-2">{t(userId ? "auth.editUser" : "auth.newUser")}</h3>
-            <label className="text-sm font-medium text-slate-600 dark:text-slate-300">{t("auth.username")}<input className={inputClass} value={username} onChange={(event) => setUsername(event.target.value)} required minLength={3} maxLength={64} autoComplete="off" /></label>
-            <label className="text-sm font-medium text-slate-600 dark:text-slate-300">{t(userId ? "auth.resetPassword" : "auth.password")}<input className={inputClass} type="password" value={password} onChange={(event) => setPassword(event.target.value)} required={!userId} minLength={overview.passwordPolicy.minLength} maxLength={128} autoComplete="new-password" /></label>
-            <label className="text-sm font-medium text-slate-600 dark:text-slate-300">{t("auth.role")}<select className={inputClass} value={roleId} onChange={(event) => setRoleId(event.target.value)}>{overview.roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
-            <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-600 dark:text-slate-300"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />{t("auth.active")}</label>
-            <p className="text-sm text-slate-500 dark:text-slate-400 sm:col-span-2">{t("auth.userPasswordHelp")}</p>
-            <div className="sm:col-span-2"><PasswordRequirements policy={overview.passwordPolicy} /></div>
-            <div className="flex gap-2"><button className={primaryButtonClass} type="submit">{t("auth.save")}</button><button className={buttonClass} type="button" onClick={resetUser}>{t("auth.cancel")}</button></div>
-          </form>}
         </fieldset>
+        <dialog ref={userDialog} aria-labelledby={userDialogTitleId} aria-modal="true"
+          onCancel={(event) => { event.preventDefault(); closeUserDialog(); }}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeUserDialog(); } }}
+          className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6">
+          <div className="flex items-start justify-between gap-4">
+            <h3 id={userDialogTitleId} className="text-lg font-semibold">{t(userId ? "auth.editUser" : "auth.newUser")}</h3>
+            <button type="button" aria-label={t("auth.cancel")} disabled={busy} onClick={closeUserDialog}
+              className="shrink-0 rounded-lg px-3 py-1 text-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-700">×</button>
+          </div>
+          {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
+          {userFormOpen && <form onSubmit={saveUser}>
+            <fieldset disabled={busy} className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="text-sm font-medium text-slate-600 dark:text-slate-300">{t("auth.username")}<input className={inputClass} value={username} onChange={(event) => setUsername(event.target.value)} required minLength={3} maxLength={64} autoComplete="off" /></label>
+              <label className="text-sm font-medium text-slate-600 dark:text-slate-300">{t(userId ? "auth.resetPassword" : "auth.password")}<input className={inputClass} type="password" value={password} onChange={(event) => setPassword(event.target.value)} required={!userId} minLength={overview.passwordPolicy.minLength} maxLength={128} autoComplete="new-password" /></label>
+              <label className="text-sm font-medium text-slate-600 dark:text-slate-300">{t("auth.role")}<select className={inputClass} value={roleId} onChange={(event) => setRoleId(event.target.value)}>{overview.roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-600 dark:text-slate-300"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />{t("auth.active")}</label>
+              <p className="text-sm text-slate-500 dark:text-slate-400 sm:col-span-2">{t("auth.userPasswordHelp")}</p>
+              <div className="sm:col-span-2"><PasswordRequirements policy={overview.passwordPolicy} /></div>
+              <div className="flex gap-2"><button className={primaryButtonClass} type="submit">{t("auth.save")}</button><button className={buttonClass} type="button" onClick={closeUserDialog}>{t("auth.cancel")}</button></div>
+            </fieldset>
+          </form>}
+        </dialog>
         <fieldset disabled={busy} className={sectionClass}>
           <h3 className="font-semibold text-slate-800 dark:text-slate-100">{t("auth.policy.title")}</h3>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("auth.policy.help")}</p>

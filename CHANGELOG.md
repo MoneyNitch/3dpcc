@@ -3,10 +3,17 @@
 ## Unreleased
 
 ### Changed
+- Restoring uploaded or automatic backups now prompts for their original password,
+  including backups created before an automatic backup password change.
+- Creating or editing a user now opens a dialog in User management.
 - Order margin is calculated without shipping costs. Discounts and tax continue
   to apply to shipping; existing saved order snapshots use the new calculation.
 
 ### Added
+- Encrypted daily backups at 03:00 server time, configurable in database settings,
+  with seven retained backups and web download and restore.
+- Optional authenticator-app two-factor sign-in with recovery codes, passkeys,
+  and configurable OpenID Connect single sign-on.
 - A responsive sidebar layout is now the default. The user menu sits at the
   bottom of the sidebar and includes the browser-local classic-layout selector.
 - Accessory list columns can be sorted ascending or descending, or returned to

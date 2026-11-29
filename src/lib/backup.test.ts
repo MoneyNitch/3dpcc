@@ -26,6 +26,7 @@ test("encrypted full backups restore application records, auth and local files",
     import { materialBookingActiveKey } from ${url("./db/shared.ts")};
     import { POST as accessoryStockPost } from ${url("../app/api/accessory-stock/route.ts")};
     import { createLabelTemplate } from ${url("./labelTemplates.ts")};
+    import { PUT as restoreViaApi } from ${url("../app/api/backup/route.ts")};
 
     const authStore = getAuthStore();
     await authStore.initialize();
@@ -173,6 +174,26 @@ test("encrypted full backups restore application records, auth and local files",
     assert.equal(getFilamentConnections().spoolman.apiKey, "restore-secret");
     assert.equal(getAuthStore().overview().users.some((user) => user.username === "admin"), true);
     assert.equal(getAuthStore().session(oldSession), null);
+
+    const unicodePassword = "Sicheres Passwort 🔒 %";
+    const unicodeBackup = await createBackup(unicodePassword);
+    const modified = await db.getSettings();
+    await db.saveSettings({ ...modified, general: { ...modified.general, companyName: "After backup" } });
+    const upload = (password, encoding) => new Request("http://localhost/api/backup", {
+      method: "PUT", headers: {
+        "content-type": "application/octet-stream", "x-3dpcc-backup-password": password,
+        ...(encoding ? { "x-3dpcc-backup-password-encoding": encoding } : {}),
+      }, body: unicodeBackup,
+    });
+    assert.equal((await restoreViaApi(upload("wrong password", "uri"))).status, 400);
+    assert.equal((await restoreViaApi(upload("%invalid", "uri"))).status, 400);
+    assert.equal((await db.getSettings()).general.companyName, "After backup");
+    assert.equal((await restoreViaApi(upload(encodeURIComponent(unicodePassword), "uri"))).status, 200);
+    assert.equal((await db.getSettings()).general.companyName, "Backup studio");
+    assert.equal((await restoreViaApi(new Request("http://localhost/api/backup", {
+      method: "PUT", headers: { "content-type": "application/octet-stream", "x-3dpcc-backup-password": "a sufficiently long backup passphrase" },
+      body: backup,
+    }))).status, 200);
     console.log("Encrypted full backup restore verified");
   `;
   try {

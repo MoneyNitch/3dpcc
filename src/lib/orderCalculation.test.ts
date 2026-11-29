@@ -48,7 +48,7 @@ test("order calculation uses all plates and order quantities without print-level
   assert.equal(result.totals.packagingCost, 5);
   assert.equal(result.totals.shippingCost, 10);
   assert.equal(result.totals.subtotal, result.items[0].totalPrice + 30 + 5 + 10);
-  assert.ok(Math.abs(result.totals.totalPrice - result.totals.subtotal * 1.2 * 0.9 * 1.19) < 1e-8);
+  assert.ok(Math.abs(result.totals.totalPrice - (result.totals.subtotal + (result.totals.subtotal - 10) * 0.2) * 0.9 * 1.19) < 1e-8);
   assert.equal(costInputs.quantity, 900);
   assert.equal(costInputs.packagingCost, 900);
   assert.ok(orderCalculationSnapshotSchema.safeParse(snapshot).success);
@@ -90,11 +90,36 @@ test("multiple positions share labor, packaging and shipping only once", () => {
   const result = calculateOrderSnapshot(snapshot);
   assert.deepEqual(result.items.map((item) => item.totalPrice), [42, 68]);
   assert.equal(result.totals.subtotal, 155);
-  assert.equal(result.totals.marginAmount, 31);
-  assert.ok(Math.abs(result.totals.totalPrice - 199.206) < 1e-8);
+  assert.equal(result.totals.marginAmount, 29);
+  assert.ok(Math.abs(result.totals.totalPrice - 197.064) < 1e-8);
   assert.equal(orderCalculationMatchesItems({
     ...order, items: snapshot.items.map(({ printId, quantity }) => ({ printId, quantity })).reverse(),
   }, snapshot), true);
+});
+
+test("shipping is excluded from margin but still subject to the order discount and tax", () => {
+  const snapshot = createOrderCalculation(order, [{ print, costInputs: null }], defaultSettings);
+  snapshot.inputs = {
+    laborMinutes: 0, packagingCost: 0, shippingCost: 10,
+    marginPercent: 20, discountPercent: 10, vatPercent: 19,
+  };
+  snapshot.items = [{ ...snapshot.items[0], quantity: 1, materialCost: 100, extraCost: 0, energyCost: 0, machineCost: 0 }];
+  const withShipping = calculateOrderSnapshot(snapshot).totals;
+  assert.equal(withShipping.subtotal, 110);
+  assert.equal(withShipping.marginAmount, 20);
+  assert.equal(withShipping.quantityDiscountAmount, 13);
+  assert.ok(Math.abs(withShipping.totalPrice - 139.23) < 1e-8);
+
+  snapshot.inputs.shippingCost = 0;
+  const withoutShipping = calculateOrderSnapshot(snapshot).totals;
+  assert.equal(withoutShipping.marginAmount, 20);
+  assert.ok(Math.abs(withShipping.totalPrice - withoutShipping.totalPrice - 10 * 0.9 * 1.19) < 1e-8);
+
+  snapshot.inputs.shippingCost = 10;
+  snapshot.items[0].materialCost = 0;
+  const shippingOnly = calculateOrderSnapshot(snapshot).totals;
+  assert.equal(shippingOnly.marginAmount, 0);
+  assert.ok(Math.abs(shippingOnly.totalPrice - 10 * 0.9 * 1.19) < 1e-8);
 });
 
 test("order snapshot validation rejects invalid numbers, unsupported currencies and duplicate items", () => {

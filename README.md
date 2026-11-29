@@ -22,6 +22,10 @@ tower and total) and multi-color information, and calculates print costs.
 
 ## Features
 
+- The default application layout has a left sidebar and a mobile navigation
+  drawer. Use **Layout** in the user menu to switch to the classic header (or
+  directly in navigation when login is disabled); the preference is stored in
+  a browser cookie, independently for each browser.
 - Login, user management and viewer/admin/superadmin/custom roles, with
   user-bound API keys and an environment switch for local login-free operation.
 - Versioned REST API with role-checked API keys and a protected,
@@ -38,6 +42,10 @@ tower and total) and multi-color information, and calculates print costs.
 - Select a plate in print details and choose **Rename plate** to save a custom
   name (up to 200 characters). Names appear in previews and document positions.
   Renaming does not change separately saved plate prints or the original archive.
+- Search saved prints by display name or file name on the home page. Archive
+  prints using the three-dot menu to hide them from the overview; enable **Show
+  archived prints** to find and restore them. The menu also offers deletion
+  with confirmation. Archiving does not delete files or affect linked orders.
 - Local SQLite storage for all prints in `data/3d-pcc.db`
 - Cost calculator for material, electricity, machine wear, labor, packaging,
   profit margin and tax
@@ -65,11 +73,13 @@ tower and total) and multi-color information, and calculates print costs.
   Queues initially sort by due date and then priority and can be manually reordered.
   Edit per-unit material, accessory, electricity and machine costs for each position;
   position quantities come from the order. Labor, packaging and shipping are charged
-  once per order. Margin, an explicit order discount and tax apply to the total.
+  once per order. Margin excludes shipping; the explicit order discount and tax
+  apply to the total including shipping.
   Per-print labor, packaging, margin, tax and quantity discounts are not added again.
   **Save calculation** freezes the order's own prices, hourly rate and currency
-  without changing print calculations or inventory. Later price changes do not
-  affect saved orders. **Apply current print costs and save** requires confirmation
+  without changing print calculations or inventory. Later input-price changes do not
+  affect saved orders; calculation rule changes also apply to saved snapshots.
+  **Apply current print costs and save** requires confirmation
   and replaces custom position prices with current print costs and order quantities.
   Changing order positions flags the old snapshot until explicitly recalculated.
   Currency changes are not automatically converted. Snapshots are included in backups;
@@ -563,6 +573,9 @@ including encrypted backups and database transfers. Template editing requires
 The former `Settings → Accessories` tab has moved; `/settings?tab=accessories`
 redirects to `/accessories`. Regular Settings saves preserve the separately managed
 catalog and templates, including when another tab contains older Settings data.
+In the list view, click a column heading to sort by name, stock, pack price,
+units per pack or unit cost. Click again for descending order, then again to
+restore the original order. Search and stock filters remain active.
 
 Set label width/height in millimeters (15–300 mm), add text, QR or Code 128 elements,
 and drag them or edit their X/Y positions and sizes. Arrow keys move a focused

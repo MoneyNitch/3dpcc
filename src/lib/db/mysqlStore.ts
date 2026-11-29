@@ -149,6 +149,15 @@ export function createMysqlStore(connectionString?: string): DataStore {
     return rows[0] ? (JSON.parse(rows[0].data) as ParsedPrint) : null;
   }
 
+  async function setPrintArchived(id: string, archived: boolean): Promise<boolean> {
+    await ready;
+    const [result] = await pool.query<mysql.ResultSetHeader>(
+      "UPDATE prints SET data = JSON_SET(data, '$.archived', JSON_EXTRACT(?, '$')) WHERE id = ?",
+      [JSON.stringify(archived), id]
+    );
+    return result.affectedRows > 0;
+  }
+
   async function savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void> {
     await ready;
     await pool.query(
@@ -497,6 +506,7 @@ export function createMysqlStore(connectionString?: string): DataStore {
     savePrint,
     listPrints,
     getPrint,
+    setPrintArchived,
     savePrintModel,
     getPrintModel,
     listPrintModels,

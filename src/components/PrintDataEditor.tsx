@@ -8,6 +8,7 @@ import { useLocale } from "@/lib/locale";
 import type { Material, ParsedPlate } from "@/lib/types";
 import { ManualFilaments, manualFilamentPayload, type FilamentDraft } from "./ManualFilaments";
 import { usePlateSelection } from "@/lib/plateSelectionContext";
+import { AppIcon } from "./AppIcon";
 
 export function PrintDataEditor(props: { id: string; plate: ParsedPlate; manual?: boolean; materials?: Material[] }) {
   const { plate } = usePlateSelection();
@@ -84,7 +85,7 @@ function PrintDataEditorForm({ id, plate, manual = false, materials = [] }: { id
   }
 
   return <>
-    <button type="button" onClick={() => setOpen(true)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium dark:border-slate-600">✎ {t("print.editValues")}</button>
+    <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium dark:border-slate-600"><AppIcon name="pencil" size={16} />{t("print.editValues")}</button>
     {open && <Modal title={t("print.editValues")} onClose={() => setOpen(false)} wide={manual}><div className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto pr-1">
       {!manual && <Field label={t("print.totalWeight")} value={weight} onChange={setWeight} />}
       <Field label={t("print.printTimeMinutes")} value={minutes} onChange={setMinutes} />

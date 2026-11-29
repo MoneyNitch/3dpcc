@@ -7,5 +7,5 @@ export default async function LoginPage() {
   if (!authEnabled()) redirect("/");
   const user = await currentIdentity();
   if (user) redirect(user.mustChangePassword || user.mustChangeUsername ? "/account" : "/");
-  return <AuthForm />;
+  return <div className="flex min-h-[calc(100svh-8rem)] items-center justify-center py-8"><AuthForm /></div>;
 }

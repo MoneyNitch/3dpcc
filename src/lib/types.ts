@@ -77,6 +77,7 @@ export interface ParsedPrint {
   fileName: string;
   displayName?: string;
   manual?: boolean;
+  archived?: boolean;
   createdAt: string;
   plate: ParsedPlate;
   /** Additional plates from a multi-plate 3MF archive; `plate` remains the first plate for older clients. */

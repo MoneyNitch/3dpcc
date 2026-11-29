@@ -230,7 +230,7 @@ export function CostCalculator({
       </label>
 
       <div className="mt-4 flex flex-col gap-2">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
+        <p className="text-xs font-medium text-slate-400 dark:text-slate-500">
           {t("cost.materialPrices")}
         </p>
         <button type="button" disabled={loadingSpools} onClick={() => void loadSpools()}
@@ -359,7 +359,7 @@ export function CostCalculator({
       </div>
 
       <div className="mt-4 flex flex-col gap-2">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
+        <p className="text-xs font-medium text-slate-400 dark:text-slate-500">
           {t("cost.energy")}
         </p>
         <div className="flex flex-col gap-1.5 text-sm">

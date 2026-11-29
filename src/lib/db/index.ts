@@ -65,6 +65,10 @@ export async function getPrint(id: string): Promise<ParsedPrint | null> {
   return (await getStore()).getPrint(id);
 }
 
+export async function setPrintArchived(id: string, archived: boolean): Promise<boolean> {
+  return (await getStore()).setPrintArchived(id, archived);
+}
+
 export async function savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void> {
   const store = await getStore();
   await store.savePrintModel(id, model, plateIndex);

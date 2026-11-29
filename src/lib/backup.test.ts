@@ -61,6 +61,7 @@ test("encrypted full backups restore application records, auth and local files",
       },
     };
     await db.insertPrint(print);
+    assert.equal(await db.setPrintArchived(id, true), true);
     const printInputs = defaultCostInputs(await db.getSettings());
     printInputs.extraCosts = [{
       id: randomUUID(), name: accessory.name, cost: 0.4, quantity: 2, accessoryId: accessory.id,
@@ -154,6 +155,7 @@ test("encrypted full backups restore application records, auth and local files",
     assert.deepEqual((await db.getSettings()).productTypes, [productType]);
     assert.deepEqual(await productFiles.read(productId), productFile);
     assert.equal((await db.getPrint(id)).fileName, "backup-test.3mf");
+    assert.equal((await db.getPrint(id)).archived, true);
     assert.equal((await db.getPrintCostInputs(id)).quantity, 1);
     assert.equal((await db.getSettings()).accessoryMaterials[0].stockQuantity, 3);
     assert.deepEqual((await db.listAccessoryStockMovements()).map((movement) => movement.id).sort(), [usage.id, receipt.id].sort());

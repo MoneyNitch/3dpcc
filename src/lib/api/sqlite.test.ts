@@ -31,6 +31,7 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     import { POST as reverseBooking } from ${JSON.stringify(new URL("../../app/api/filament-bookings/route.ts", import.meta.url).href)};
     import { saveFilamentConnection } from ${JSON.stringify(new URL("../filamentConfig.ts", import.meta.url).href)};
     import { DELETE as deletePrintRoute } from ${JSON.stringify(new URL("../../app/api/prints/[id]/route.ts", import.meta.url).href)};
+    import { PATCH as archivePrint } from ${JSON.stringify(new URL("../../app/api/prints/[id]/archive/route.ts", import.meta.url).href)};
     import AdmZip from ${JSON.stringify(pathToFileURL(requireModule.resolve("adm-zip")).href)};
     const store = createSqliteStore();
     saveFilamentConnection("spoolman", { url: "http://localhost:7912", apiKey: "" });
@@ -96,6 +97,18 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     });
     assert.equal(created.status, 201);
     const { print } = await created.json();
+    const archive = (id, body) => archivePrint(new Request("http://localhost", {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }), { params: Promise.resolve({ id }) });
+    assert.equal((await archive(print.id, { archived: "true" })).status, 400);
+    assert.equal((await archive(crypto.randomUUID(), { archived: true })).status, 404);
+    assert.equal((await archive(print.id, { archived: true })).status, 200);
+    assert.equal((await archive(print.id, { archived: true })).status, 200);
+    assert.equal((await store.getPrint(print.id)).archived, true);
+    assert.equal((await createSqliteStore().getPrint(print.id)).archived, true);
+    assert.equal((await store.getPrint(print.id)).displayName, "Persistent API print");
+    assert.equal((await archive(print.id, { archived: false })).status, 200);
+    assert.equal((await store.getPrint(print.id)).archived, false);
     assert.equal((await send("/prints/" + print.id + "/cost-inputs", "PUT", { quantity: 4 })).status, 200);
     assert.equal((await send("/settings", "PATCH", { general: { companyName: "API test" } })).status, 200);
     const reopened = createSqliteStore();
@@ -237,6 +250,7 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
       params: Promise.resolve({ id: print.id }),
     });
     assert.equal(linkedDelete.status, 409);
+    assert.equal((await linkedDelete.json()).code, "print_linked_to_order");
     const updatedOrder = await updateOrder(new Request("http://localhost/api/orders/" + order.id, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...orderBody, items: [{ printId: print.id, quantity: 3 }], status: "in_progress" }),

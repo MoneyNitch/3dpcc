@@ -104,7 +104,7 @@ export function calculateOrderSnapshot(snapshot: OrderCalculationSnapshot) {
   const laborCost = inputs.laborMinutes / 60 * snapshot.laborRatePerHour;
   const subtotal = materialTotal + extraCostsTotal + energyCost + machineCost +
     laborCost + inputs.packagingCost + inputs.shippingCost;
-  const marginAmount = subtotal * inputs.marginPercent / 100;
+  const marginAmount = (subtotal - inputs.shippingCost) * inputs.marginPercent / 100;
   const priceBeforeVat = subtotal + marginAmount;
   const quantityDiscountAmount = priceBeforeVat * inputs.discountPercent / 100;
   const vatAmount = (priceBeforeVat - quantityDiscountAmount) * inputs.vatPercent / 100;

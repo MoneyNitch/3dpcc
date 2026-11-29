@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Order margin is calculated without shipping costs. Discounts and tax continue
+  to apply to shipping; existing saved order snapshots use the new calculation.
+
+### Added
+- A responsive sidebar layout is now the default. The user menu sits at the
+  bottom of the sidebar and includes the browser-local classic-layout selector.
+- Accessory list columns can be sorted ascending or descending, or returned to
+  their original order, while keeping search and stock filters active.
+- The print overview supports searching by name and archiving or restoring prints
+  without deleting their data or linked orders. A three-dot menu on each print
+  offers archive, restore and delete actions.
+
 ## v0.9.1 — Manual filament fix
 
 ### Fixed

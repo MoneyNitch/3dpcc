@@ -338,7 +338,7 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
             done: order.shippingStatus === "delivered" || order.shippingStatus === "pickup" },
         ].map((step, index) => <div key={step.label} className="flex items-center gap-3">
           <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${step.done ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300" : "bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200"}`}>{step.done ? "✓" : index + 1}</span>
-          <div><p className="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">{t(step.label)}</p><p className="text-sm font-medium">{t(step.value)}</p></div>
+          <div><p className="text-xs text-slate-500 dark:text-slate-400">{t(step.label)}</p><p className="text-sm font-medium">{t(step.value)}</p></div>
         </div>)}
       </section>
 

@@ -14,6 +14,7 @@ export interface DataStore {
   savePrint(print: ParsedPrint): Promise<void>;
   listPrints(): Promise<ParsedPrint[]>;
   getPrint(id: string): Promise<ParsedPrint | null>;
+  setPrintArchived(id: string, archived: boolean): Promise<boolean>;
   savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void>;
   getPrintModel(id: string, plateIndex?: number): Promise<Buffer | null>;
   listPrintModels(id: string): Promise<{ plateIndex: number | null; model: Buffer }[]>;

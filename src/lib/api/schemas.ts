@@ -201,7 +201,7 @@ export const plateSchema = z.object({
   thumbnailBase64: z.string().nullable(),
 });
 export const printSchema = z.object({
-  id: z.uuid(), fileName: z.string(), displayName: z.string().optional(), manual: z.boolean().optional(),
+  id: z.uuid(), fileName: z.string(), displayName: z.string().optional(), manual: z.boolean().optional(), archived: z.boolean().optional(),
   createdAt: z.string(), plate: plateSchema, plates: z.array(plateSchema).optional(),
   previewSource: z.object({ printId: z.uuid(), plateIndex: z.number() }).optional(),
 });

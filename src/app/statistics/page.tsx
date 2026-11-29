@@ -50,11 +50,11 @@ export default async function StatisticsPage() {
         <p className="mt-1 text-slate-500 dark:text-slate-400">{t("stats.subtitle")}</p>
       </div>
 
-      <section aria-label={t("stats.overview")} className="grid gap-4 sm:grid-cols-2">
+      <section aria-label={t("stats.overview")} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
           <article key={card.label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
             <h2 className="text-sm font-medium text-slate-500 dark:text-slate-400">{card.label}</h2>
-            <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{card.value}</p>
+            <p className="mt-2 text-2xl font-medium tabular-nums text-slate-900 dark:text-slate-100">{card.value}</p>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{card.detail}</p>
           </article>
         ))}

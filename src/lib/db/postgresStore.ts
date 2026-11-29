@@ -144,6 +144,15 @@ export function createPostgresStore(connectionString?: string): DataStore {
     return rows[0] ? (JSON.parse(rows[0].data) as ParsedPrint) : null;
   }
 
+  async function setPrintArchived(id: string, archived: boolean): Promise<boolean> {
+    await ready;
+    const result = await pool.query(
+      "UPDATE prints SET data = jsonb_set(data::jsonb, '{archived}', to_jsonb($1::boolean))::text WHERE id = $2",
+      [archived, id]
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
   async function savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void> {
     await ready;
     await pool.query(
@@ -482,6 +491,7 @@ export function createPostgresStore(connectionString?: string): DataStore {
     savePrint,
     listPrints,
     getPrint,
+    setPrintArchived,
     savePrintModel,
     getPrintModel,
     listPrintModels,

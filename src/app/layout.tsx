@@ -8,6 +8,11 @@ import { AuthProvider } from "@/lib/auth/context";
 import { authEnabled, currentIdentity } from "@/lib/auth/server";
 import { softwareUpdates } from "@/lib/softwareUpdates";
 import { SoftwareUpdateProvider } from "@/lib/softwareUpdateContext";
+import { cookies } from "next/headers";
+import { getNavigation } from "@/lib/navigation";
+import { parseLayoutMode } from "@/lib/layoutMode";
+import { AppShell } from "@/components/AppShell";
+import { Sidebar } from "@/components/Sidebar";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -30,6 +35,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const theme = await getTheme();
   const enabled = authEnabled();
   const user = await currentIdentity();
+  const initialLayout = parseLayoutMode((await cookies()).get("pcc-layout")?.value);
+  const links = getNavigation(settings.features, enabled, user, Boolean(process.env.API_KEYS?.trim()));
   return (
     <html
       lang={settings.general.language}
@@ -44,8 +51,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         >
           <AuthProvider enabled={enabled} user={user}>
           <SoftwareUpdateProvider initialUpdate={softwareUpdates.getCachedUpdate(settings.general)}>
-          <Header />
-          <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6">{children}</main>
+          <AppShell initialLayout={initialLayout}
+            classicHeader={<Header links={links} lang={settings.general.language} languagePacks={settings.customLanguagePacks} theme={theme} enabled={enabled} user={user} />}
+            sidebar={<Sidebar links={links} theme={theme} username={enabled && user ? user.username : null} />}>
+            {children}
+          </AppShell>
           </SoftwareUpdateProvider>
           </AuthProvider>
         </LocaleProvider>

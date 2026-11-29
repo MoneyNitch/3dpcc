@@ -1,53 +1,38 @@
 import Link from "next/link";
 import { ThemeToggle } from "./ThemeToggle";
+import { LayoutSwitcher } from "./AppShell";
 import { translate } from "@/lib/i18n";
-import { getSettings } from "@/lib/db";
-import { getTheme } from "@/lib/theme";
-import { authEnabled, currentIdentity } from "@/lib/auth/server";
-import { hasPermission } from "@/lib/auth/permissions";
+import type { Identity } from "@/lib/auth/permissions";
+import type { NavigationItem } from "@/lib/navigation";
+import type { Language, LanguagePack, Theme } from "@/lib/types";
 import { UserMenu } from "./UserMenu";
 
-export async function Header() {
-  const settings = await getSettings();
-  const theme = await getTheme();
-  const lang = settings.general.language;
-  const enabled = authEnabled();
-  const user = await currentIdentity();
-  const ready = !enabled || Boolean(user && !user.mustChangePassword && !user.mustChangeUsername);
-  const can = (permission: Parameters<typeof hasPermission>[1]) => ready && hasPermission(user, permission, enabled);
-  const t = (key: string) => translate(lang, key, undefined, settings.customLanguagePacks);
-  const canUseApi = enabled ? can("api.use") : Boolean(process.env.API_KEYS?.trim());
+export function Header({ links, lang, languagePacks, theme, enabled, user }: {
+  links: NavigationItem[];
+  lang: Language;
+  languagePacks: LanguagePack[];
+  theme: Theme;
+  enabled: boolean;
+  user: Identity | null;
+}) {
+  const navLinkClass = "shrink-0 rounded-lg px-3 py-2 text-sm text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100";
+  const t = (key: string) => translate(lang, key, undefined, languagePacks);
+  const has = (href: string) => links.some((link) => link.href === href);
+  const visibleLinks = enabled && user ? links.filter((link) => !link.secondary) : links;
   return (
     <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <Link href="/" className="font-semibold text-slate-900 dark:text-slate-100">3D-PCC</Link>
-        <nav className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600 dark:text-slate-300">
-          {can("prints.read") && <Link href="/">{t("nav.prints")}</Link>}
-          {settings.features.products && can("prints.read") && <Link href="/products">{t("nav.products")}</Link>}
-          {settings.features.invoices && can("documents.read") && <Link href="/invoices">{t("nav.invoices")}</Link>}
-          {settings.features.quotes && can("documents.read") && <Link href="/quotes">{t("nav.quotes")}</Link>}
-          {settings.features.orders && can("documents.read") && <Link href="/orders">{t("nav.orders")}</Link>}
-          {settings.features.customers && can("documents.read") && <Link href="/customers">{t("customers.title")}</Link>}
-          {can("settings.read") && <Link href="/accessories">{t("settings.accessoryMaterials")}</Link>}
-          {enabled && user ? (
-            <UserMenu
-              username={user.username}
-              showSettings={can("settings.read")}
-              showStatistics={can("documents.read")}
-              showApi={Boolean(canUseApi)}
-            />
-          ) : (
-            <>
-              {can("documents.read") && <Link href="/statistics">{t("nav.statistics")}</Link>}
-              {can("settings.read") && <Link href="/settings">{t("nav.settings")}</Link>}
-              {canUseApi && (
-                <Link href="/api/v1/docs" prefetch={false} target="_blank" rel="noopener noreferrer">
-                  {translate(lang, "nav.api", undefined, settings.customLanguagePacks)}
-                </Link>
-              )}
-            </>
-          )}
+      <div className="mx-auto flex w-full max-w-[1536px] flex-col gap-2 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:gap-6 lg:px-8">
+        <Link href="/" className="flex shrink-0 items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+          <span aria-hidden="true" className="h-4 w-[3px] rounded-sm bg-orange-500" />
+          3D-PCC
+        </Link>
+        <nav className="flex w-full min-w-0 flex-wrap items-center gap-1 whitespace-nowrap pb-1 text-sm lg:flex-1 lg:justify-end lg:pb-0" aria-label={t("layout.navigation")}>
+          {visibleLinks.map((link) => <Link key={link.href} className={navLinkClass} href={link.href}
+            {...(link.external ? { prefetch: false, target: "_blank", rel: "noopener noreferrer" } : {})}>{t(link.label)}</Link>)}
+          {enabled && user && <UserMenu username={user.username} showSettings={has("/settings")} showStatistics={has("/statistics")} showApi={has("/api/v1/docs")} />}
+          <span className="mx-1 h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
           <ThemeToggle initialTheme={theme} />
+          {!(enabled && user) && <LayoutSwitcher />}
         </nav>
       </div>
     </header>

@@ -149,6 +149,11 @@ export function createSqliteStore(): DataStore {
     return row ? (JSON.parse(row.data) as ParsedPrint) : null;
   }
 
+  async function setPrintArchived(id: string, archived: boolean): Promise<boolean> {
+    return db.prepare("UPDATE prints SET data = json_set(data, '$.archived', json(?)) WHERE id = ?")
+      .run(JSON.stringify(archived), id).changes > 0;
+  }
+
   async function savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void> {
     db.prepare("INSERT INTO print_models (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data").run(printModelKey(id, plateIndex), model);
   }
@@ -376,6 +381,7 @@ export function createSqliteStore(): DataStore {
     savePrint,
     listPrints,
     getPrint,
+    setPrintArchived,
     savePrintModel,
     getPrintModel,
     listPrintModels,

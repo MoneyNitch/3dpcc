@@ -18,6 +18,7 @@ test("real routes enforce bootstrap, browser sessions, custom rights, user-bound
     import * as users from ${moduleUrl("../../app/api/users/route.ts")};
     import * as prints from ${moduleUrl("../../app/api/prints/route.ts")};
     import * as print from ${moduleUrl("../../app/api/prints/[id]/route.ts")};
+    import * as printArchive from ${moduleUrl("../../app/api/prints/[id]/archive/route.ts")};
     import * as model from ${moduleUrl("../../app/api/prints/[id]/model/route.ts")};
     import * as plates from ${moduleUrl("../../app/api/prints/[id]/plates/route.ts")};
     import * as download from ${moduleUrl("../../app/api/prints/[id]/download/route.ts")};
@@ -63,6 +64,7 @@ test("real routes enforce bootstrap, browser sessions, custom rights, user-bound
       ["POST", (r) => orderInvoice.POST(r, ctx)],
       ["POST", prints.POST], ["DELETE", (r) => print.DELETE(r, ctx)], ["PUT", (r) => print.PUT(r, ctx)],
       ["PATCH", (r) => print.PATCH(r, ctx)], ["POST", (r) => model.POST(r, ctx)],
+      ["PATCH", (r) => printArchive.PATCH(r, ctx)],
       ["POST", (r) => plates.POST(r, ctx)], ["PATCH", (r) => plates.PATCH(r, ctx)],
       ["PUT", settings.PUT], ["PUT", database.PUT], ["PUT", integrations.PUT],
       ["PATCH", queue.PATCH], ["DELETE", queue.DELETE], ["POST", support.POST], ["POST", users.POST],

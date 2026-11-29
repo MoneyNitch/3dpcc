@@ -3,7 +3,7 @@ import { requireSetupComplete } from "@/lib/setupGuard";
 import { translate } from "@/lib/i18n";
 import { UploadForm } from "@/components/UploadForm";
 import { ManualPrintForm } from "@/components/ManualPrintForm";
-import { PrintCard } from "@/components/PrintCard";
+import { PrintList } from "@/components/PrintList";
 import { authEnabled, requirePage } from "@/lib/auth/server";
 import { hasPermission } from "@/lib/auth/permissions";
 
@@ -32,17 +32,7 @@ export default async function HomePage() {
         <ManualPrintForm materials={settings.materials} />
       </>}
 
-      {prints.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-slate-400 dark:border-slate-700 dark:text-slate-500">
-          {translate(lang, "dashboard.empty", undefined, settings.customLanguagePacks)}
-        </p>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {prints.map((print) => (
-            <PrintCard key={print.id} print={print} lang={lang} languagePacks={settings.customLanguagePacks} />
-          ))}
-        </div>
-      )}
+      <PrintList prints={prints} canEdit={hasPermission(user, "prints.write", authEnabled())} languagePacks={settings.customLanguagePacks} />
     </div>
   );
 }

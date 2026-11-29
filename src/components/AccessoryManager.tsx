@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useLocale } from "@/lib/locale";
+import { nextAccessorySort, sortAccessories, type AccessorySort, type AccessorySortField } from "@/lib/accessorySort";
 import type { AccessoryMaterial, AccessoryStockMovement } from "@/lib/types";
 
 type ItemInput = Pick<AccessoryMaterial, "name" | "pricePerPack" | "unitsPerPack">;
@@ -46,6 +47,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
   const [movements, setMovements] = useState(initialMovements);
   const [search, setSearch] = useState("");
   const [stockFilter, setStockFilter] = useState("all");
+  const [sort, setSort] = useState<AccessorySort>(null);
   const storedViewMode = useSyncExternalStore(subscribeToViewMode, getViewModeSnapshot, () => "grid");
   const [viewModeOverride, setViewModeOverride] = useState<AccessoryViewMode | null>(null);
   const [viewPreferenceSaveError, setViewPreferenceSaveError] = useState(false);
@@ -75,9 +77,11 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
   const stockHistoryItem = items.find((item) => item.id === stockHistoryItemId);
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogTitleId = useId();
+  const sortHintId = useId();
   const modalOpen = formOpen || Boolean(stockItem) || Boolean(stockHistoryItem);
   const filtered = items.filter((item) => `${item.name} ${item.id} ${item.numericId ?? ""}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) &&
     (stockFilter === "all" || (stockFilter === "empty" ? item.stockQuantity === 0 : item.stockQuantity > 0)));
+  const sorted = viewMode === "list" ? sortAccessories(filtered, sort, lang) : filtered;
   const actionMenuItem = items.find((item) => item.id === actionMenuItemId) ?? null;
 
   function chooseViewMode(nextViewMode: AccessoryViewMode) {
@@ -325,6 +329,19 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
     </div>;
   }
 
+  function sortHeading(field: AccessorySortField, label: string, className: string, right = false) {
+    const direction = sort?.field === field ? sort.direction : null;
+    return <th scope="col" aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : undefined} className={className}>
+      <button type="button" onClick={() => setSort((current) => nextAccessorySort(current, field))}
+        className={`flex w-full items-center gap-0.5 rounded-sm hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 dark:hover:text-orange-400 ${right ? "justify-end text-right" : "text-left"}`}>
+        <span className="min-w-0 break-words">{t(label)}</span>
+        <span aria-hidden="true" className={`shrink-0 ${direction ? "text-orange-600 dark:text-orange-400" : "text-slate-400"}`}>
+          {direction === "asc" ? "↑" : direction === "desc" ? "↓" : "↕"}
+        </span>
+      </button>
+    </th>;
+  }
+
   return <div className="flex flex-col gap-5">
     <div className="grid gap-3 sm:grid-cols-3">
       {[
@@ -420,19 +437,21 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
     </section>}
     </dialog>
     {viewMode === "list" ? (
+      <div>
+      <p id={sortHintId} className="mb-2 text-xs text-slate-500 dark:text-slate-400">{t("accessories.sortHint")}</p>
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
-        <table className="w-full table-fixed text-left text-xs sm:text-sm">
+        <table aria-describedby={sortHintId} className="w-full table-fixed text-left text-xs sm:text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400 sm:text-xs">
             <tr>
-              <th scope="col" className="w-[18%] break-words px-1 py-2 sm:w-[22%] sm:px-2 md:w-[24%] md:px-3 2xl:w-[21%] 2xl:px-4">{t("settings.accessoryName")}</th>
-              <th scope="col" className="w-[13%] break-words px-1 py-2 sm:w-[12%] sm:px-2 md:px-3 2xl:w-[11%] 2xl:px-4">{t("settings.stock")}</th>
-              <th scope="col" className="w-[15%] break-words px-1 py-2 text-right sm:w-[14%] sm:px-2 md:px-3 2xl:px-4">{t("settings.pricePerPack")}</th>
-              <th scope="col" className="w-[11%] break-words px-1 py-2 text-right sm:w-[10%] sm:px-2 md:px-3 2xl:px-4">{t("settings.unitsPerPack")}</th>
-              <th scope="col" className="w-[16%] break-words px-1 py-2 text-right sm:w-[15%] sm:px-2 md:px-3 2xl:w-[16%] 2xl:px-4">{t("settings.costPerUnit")}</th>
+              {sortHeading("name", "settings.accessoryName", "w-[18%] px-1 py-2 sm:w-[22%] sm:px-2 md:w-[24%] md:px-3 2xl:w-[21%] 2xl:px-4")}
+              {sortHeading("stockQuantity", "settings.stock", "w-[13%] px-1 py-2 sm:w-[12%] sm:px-2 md:px-3 2xl:w-[11%] 2xl:px-4")}
+              {sortHeading("pricePerPack", "settings.pricePerPack", "w-[15%] px-1 py-2 sm:w-[14%] sm:px-2 md:px-3 2xl:px-4", true)}
+              {sortHeading("unitsPerPack", "settings.unitsPerPack", "w-[11%] px-1 py-2 sm:w-[10%] sm:px-2 md:px-3 2xl:px-4", true)}
+              {sortHeading("costPerUnit", "settings.costPerUnit", "w-[16%] px-1 py-2 sm:w-[15%] sm:px-2 md:px-3 2xl:w-[16%] 2xl:px-4", true)}
               <th scope="col" className="w-[27%] break-words px-1 py-2 sm:px-2 md:w-[25%] md:px-3 2xl:w-[28%] 2xl:px-4">{t("accessories.actions")}</th>
             </tr>
           </thead>
-          {filtered.map((item, index) => <tbody key={item.id}
+          {sorted.map((item, index) => <tbody key={item.id}
             className={`${index % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50/70 dark:bg-slate-900/20"} divide-y divide-slate-100 dark:divide-slate-700`}>
             <tr className="transition-colors hover:bg-orange-50/60 dark:hover:bg-slate-700/40">
               <th scope="row" className="min-w-0 px-1 py-2 text-left font-medium sm:px-2 md:px-3 2xl:px-4">
@@ -453,6 +472,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
             </tr>
           </tbody>)}
         </table>
+      </div>
       </div>
     ) : (
       <div className="grid gap-4 sm:grid-cols-2">

@@ -6,6 +6,7 @@ import type { Identity } from "@/lib/auth/permissions";
 import type { NavigationItem } from "@/lib/navigation";
 import type { Language, LanguagePack, Theme } from "@/lib/types";
 import { UserMenu } from "./UserMenu";
+import { NotificationBell } from "./NotificationBell";
 
 export function Header({ links, lang, languagePacks, theme, enabled, user }: {
   links: NavigationItem[];
@@ -29,6 +30,7 @@ export function Header({ links, lang, languagePacks, theme, enabled, user }: {
         <nav className="flex w-full min-w-0 flex-wrap items-center gap-1 whitespace-nowrap pb-1 text-sm lg:flex-1 lg:justify-end lg:pb-0" aria-label={t("layout.navigation")}>
           {visibleLinks.map((link) => <Link key={link.href} className={navLinkClass} href={link.href}
             {...(link.external ? { prefetch: false, target: "_blank", rel: "noopener noreferrer" } : {})}>{t(link.label)}</Link>)}
+          <NotificationBell links={links} />
           {enabled && user && <UserMenu username={user.username} showSettings={has("/settings")} showStatistics={has("/statistics")} showApi={has("/api/v1/docs")} />}
           <span className="mx-1 h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
           <ThemeToggle initialTheme={theme} />

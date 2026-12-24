@@ -1,5 +1,7 @@
 "use client";
 
+import { refreshNotifications } from "@/lib/notificationEvents";
+
 import { useState } from "react";
 import { usePermission } from "@/lib/auth/context";
 import { useCostInputs } from "@/lib/costInputsContext";
@@ -49,6 +51,7 @@ export function PrintInventoryAction({ printId }: { printId: string }) {
       const outcome = await bookPrintInventory(targets);
       setResults(outcome.results);
       inventoryChanged(outcome.accessories);
+      if (outcome.results.some((result) => result.status === "booked")) refreshNotifications();
     } catch (error) {
       console.error("Could not update print inventory:", error);
       setError(t("inventory.failed"));

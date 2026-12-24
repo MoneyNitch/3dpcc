@@ -1,5 +1,7 @@
 "use client";
 
+import { refreshNotifications } from "@/lib/notificationEvents";
+
 import Link from "next/link";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { useLocale } from "@/lib/locale";
@@ -228,6 +230,7 @@ export function OrderManager({
           uploadFailed = true;
         }
       }
+      refreshNotifications();
       setOrders((current) => editingId
         ? current.map((order) => order.id === saved.id ? saved : order)
         : [saved, ...current]);
@@ -254,6 +257,7 @@ export function OrderManager({
       const body = await response.json();
       if (!response.ok) throw new Error(t(body.error ?? "orders.deleteFailed"));
       setOrders((current) => current.filter((order) => order.id !== id));
+      refreshNotifications();
       setMessage({ type: "success", text: t("orders.deleted") });
     } catch (error) {
       setMessage({
@@ -302,6 +306,7 @@ export function OrderManager({
       if (!response.ok) throw new Error(body.error ?? t(failureMessage));
       const updated = body.order as PrintOrder;
       setOrders((current) => current.map((item) => item.id === updated.id ? updated : item));
+      refreshNotifications();
       setMessage({ type: "success", text: t(successMessage) });
     } catch (error) {
       setMessage({

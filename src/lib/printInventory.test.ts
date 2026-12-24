@@ -3,7 +3,10 @@ import { test } from "node:test";
 import { defaultCostInputs } from "./costCalculator";
 import { defaultSettings } from "./db/shared";
 import { bookPrintInventory, printInventoryTargets } from "./printInventory";
-import type { MaterialBooking, ParsedPlate } from "./types";
+import { shoppingList } from "./shoppingList";
+import { orderDurationFromMap, printDurations } from "./orderPlanning";
+import type { PurchaseOrder } from "./purchasing";
+import type { MaterialBooking, ParsedPlate, PrintOrder } from "./types";
 
 const printId = "11111111-1111-4111-8111-111111111111";
 const spool = {
@@ -26,6 +29,83 @@ const booking: MaterialBooking = {
   spoolId: spool.id, spoolName: spool.name, grams: 10, kind: "consumption",
   status: "confirmed", createdAt: new Date().toISOString(),
 };
+
+test("calendar multiplies all plate durations by saved print and order quantities", () => {
+  const first = plate(10, "1");
+  const durations = printDurations([{ id: printId, fileName: "Fixture", createdAt: "", plate: first,
+    plates: [first, { ...first, totalPrintTimeSeconds: 120 }] }], new Map([[printId, 3]]));
+  assert.equal(orderDurationFromMap({ id: "o", customerName: "Test", status: "open", dueDate: null,
+    notes: "", createdAt: "", updatedAt: "", items: [{ printId, quantity: 2 }] }, durations), 1080);
+});
+
+test("shopping aggregates active orders, credits order bookings and buys whole packs including minimum stock", () => {
+  const inputs = defaultCostInputs(defaultSettings);
+  inputs.quantity = 2;
+  inputs.externalSpools = { "1": spool, "2": spool };
+  inputs.extraCosts = [{ id: "extra", name: "Clips", quantity: 2, cost: 0.4, accessoryId: "clips" }];
+  const prints = new Map([[printId, { inputs, plates: [plate(10, "1"), plate(20, "2"), plate(5, "3")] }]]);
+  const order: PrintOrder = { id: "first", status: "open", customerName: "Test", dueDate: null, notes: "",
+    items: [{ printId, quantity: 3 }], createdAt: "", updatedAt: "" };
+  const item = { id: "clips", name: "Clips", stockQuantity: 5, minimumStock: 4, unitsPerPack: 10, pricePerPack: 4 };
+  const result = shoppingList([order, { ...order, id: "second", status: "in_progress" },
+    { ...order, status: "completed" }, { ...order, status: "ready" }, { ...order, status: "cancelled" }],
+    prints, [item, { ...item, id: "bolts", stockQuantity: 0 }],
+    [{ id: "movement", kind: "consumption", accessoryId: "clips", accessoryName: "Clips", quantity: -12,
+      reference: "Order", referenceKey: "consumption:order:first:clips", createdAt: "" }],
+    [{ ...spool, remainingGrams: 300 }]);
+  assert.equal(result.parts[0].reserved, 12);
+  assert.deepEqual([...result.parts[0].orders.keys()], ["second"]);
+  assert.equal(result.parts[0].short, 11);
+  assert.equal(result.parts[0].packs, 2);
+  assert.equal(result.parts[1].packs, 1);
+  assert.equal(result.spools[0].reserved, 360);
+  assert.equal(result.spools[0].short, 60);
+  assert.equal(result.spools[1].reserved, 60);
+  assert.equal(result.spools[1].short, null);
+  assert.equal(item.stockQuantity, 5);
+  assert.equal(spool.remainingGrams, 500);
+  const disconnected = shoppingList([order], prints, [], [], [{ ...spool, sourceUrl: "http://other" }]);
+  assert.equal(disconnected.spools[0].short, null);
+  assert.equal(disconnected.parts[0].packs, null);
+});
+
+test("shopping forecasts net demand without adding reservations twice and rounds after crediting open packs", () => {
+  const now = new Date("2026-12-20T12:00:00Z");
+  const item = { id: "clips", name: "Clips", stockQuantity: 5, minimumStock: 4, unitsPerPack: 10, pricePerPack: 4 };
+  const inputs = defaultCostInputs(defaultSettings);
+  inputs.quantity = 1;
+  inputs.extraCosts = [{ id: "extra", name: "Clips", quantity: 45, cost: 1, accessoryId: item.id }];
+  const order: PrintOrder = { id: "first", status: "open", customerName: "Test", dueDate: null, notes: "",
+    items: [{ printId, quantity: 1 }], createdAt: "", updatedAt: "" };
+  const movement = { id: "m", accessoryId: item.id, accessoryName: item.name, quantity: -90, kind: "consumption" as const,
+    reference: "", referenceKey: null, createdAt: now.toISOString() };
+  const purchase: PurchaseOrder = { id: "po", supplier: { id: "s", name: "S", contact: "" }, currency: "EUR",
+    reference: "", createdAt: now.toISOString(), cancelledAt: null, receipts: [{ at: now.toISOString(), quantities: [5] }],
+    lines: [{ accessoryId: item.id, name: item.name, units: 10, quantity: 2, price: 4 }] };
+  const plan = (days?: 30 | 60 | 90) => shoppingList([order], new Map([[printId, { inputs, plates: [] }]]), [item],
+    [movement, { ...movement, createdAt: "2026-07-01T12:00:00Z" }], [], { days, now, purchases: [purchase] }).parts[0];
+  assert.deepEqual([plan().projected, plan().demand, plan().short, plan().packs], [30, 45, 29, 3]);
+  assert.deepEqual([plan(60).short, plan(60).packs, plan(90).packs], [44, 5, 8]);
+});
+
+test("forecast-only filament pools live spools and subtracts pending grams once, not cancelled deliveries", () => {
+  const now = new Date("2026-12-20T12:00:00Z");
+  const at = now.toISOString();
+  const purchase: PurchaseOrder = { id: "po", supplier: { id: "s", name: "S", contact: "" }, currency: "EUR",
+    reference: "", createdAt: at, cancelledAt: null, receipts: [{ at, quantities: [100] }],
+    lines: [{ accessoryId: null, name: "PLA Spool · FilaMan #123", units: 1, quantity: 300, price: 20 }] };
+  const bookings = [{ ...booking, createdAt: at, grams: 3000 }, { ...booking, createdAt: at, grams: 300, kind: "reversal" as const },
+    { ...booking, createdAt: at, status: "uncertain" as const }];
+  const plan = (remainingGrams: number | null) => shoppingList([], new Map(), [], [], [spool,
+    { ...spool, provider: "filaman", name: "pla spool", remainingGrams }],
+    { now, bookings, purchases: [purchase, { ...purchase, cancelledAt: at }] }).spools;
+  const result = plan(150.5);
+  assert.equal(result.length, 1);
+  const [row] = result;
+  assert.deepEqual([row.projected, row.remaining, row.ordered, row.short], [900, 650.5, 200, 50]);
+  assert.equal(plan(null)[0].short, null);
+  assert.equal(plan(200)[0].short, 0);
+});
 
 test("groups shared spools across selected plates and scales print quantity exactly once", () => {
   const inputs = defaultCostInputs(defaultSettings);

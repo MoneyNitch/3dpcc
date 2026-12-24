@@ -4,10 +4,12 @@ import { usePermission } from "@/lib/auth/context";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import type { AppSettings } from "@/lib/types";
-import { calculateAllPlatesCost, calculateCost, findFilamentPrice, findPrinter } from "@/lib/costCalculator";
+import { calculateAllPlatesCost, calculateCost, resolveFilamentPrice, findPrinter, netLoss } from "@/lib/costCalculator";
+import { ProfitFields } from "./ProfitFields";
 import { externalSpoolKey, spoolConsumptionForFilaments, type ExternalSpoolResult } from "@/lib/externalFilaments";
 import { useCostInputs } from "@/lib/costInputsContext";
 import { useLocale } from "@/lib/locale";
+import { refreshNotifications } from "@/lib/notificationEvents";
 import { currencySymbol, getIntlLocale, parseLocalizedNumber } from "@/lib/i18n";
 import { usePlateSelection } from "@/lib/plateSelectionContext";
 import type { MaterialBooking } from "@/lib/types";
@@ -112,6 +114,7 @@ export function CostCalculator({
       }
       if (body.booking) setBookings((current) => [body.booking!, ...current]);
       setConsumptionMessage({ error: false, text: t("filamentDb.consumed") });
+      refreshNotifications();
       await loadSpools();
     } catch (error) {
       await loadBookings();
@@ -143,6 +146,7 @@ export function CostCalculator({
       }
       setBookings((current) => [body.booking!, ...current]);
       setConsumptionMessage({ error: false, text: t("filamentDb.reversed") });
+      refreshNotifications();
     } catch (error) {
       setConsumptionMessage({
         error: true,
@@ -203,6 +207,10 @@ export function CostCalculator({
     : plate.totalPrintTimeSeconds;
   const estimatedKwh = (printer.powerConsumptionW / 1000) * (totalPrintTimeSeconds / 3600);
   const usesManualEnergy = inputs.energyKwhOverride !== null;
+  const basis = inputs.profitMode === "margin" ? result.priceBeforeVat : result.subtotal;
+  const derivedRate = inputs.targetPricePerUnit === null ? undefined
+    : basis > 0 ? formatDecimal(result.marginAmount / basis * 100) : t("cost.marginNotAvailable");
+  const loss = netLoss(result);
   const targetPriceCannotBeReached = inputs.targetPricePerUnit !== null &&
     inputs.targetPricePerUnit > 0 &&
     (1 + inputs.vatPercent / 100) <= 0;
@@ -248,7 +256,7 @@ export function CostCalculator({
         {spoolResults && spoolResults.length > 0 && spools.length === 0 && !spoolResults.some((result) => result.error) &&
           <p className="text-xs text-slate-500 dark:text-slate-400">{t("filamentDb.empty")}</p>}
         {costFilaments.map((f) => {
-          const price = findFilamentPrice(f, settings, inputs);
+          const { price, source } = resolveFilamentPrice(f, settings, inputs);
           const selected = inputs.externalSpools?.[f.filamentId];
           const selectedKey = selected ? externalSpoolKey(selected) : "";
           return (
@@ -271,6 +279,10 @@ export function CostCalculator({
                 />
                 <span className="text-xs text-slate-400 dark:text-slate-500">{unit}/kg</span>
               </div>
+              <p className={["first", "default", "type"].includes(source)
+                ? "text-xs text-amber-700 dark:text-amber-400" : "text-xs text-slate-600 dark:text-slate-300"}>
+                {t(`cost.source.${source}`)}
+              </p>
               {(selected || spools.length > 0) && (
                 <label className="block text-xs text-slate-600 dark:text-slate-300">
                   {t("filamentDb.spoolFor", { material: f.type, id: f.filamentId })}
@@ -296,7 +308,7 @@ export function CostCalculator({
                   {t("filamentDb.useCurrentPrice")}
                 </button>
               )}
-              {selected?.pricePerKg === null && (
+              {selected?.pricePerKg === null && source !== "manual" && (
                 <p className="text-xs text-amber-700 dark:text-amber-400">{t("filamentDb.manualPrice")}</p>
               )}
               {selected && <p className="text-xs text-slate-500 dark:text-slate-400">{t("filamentDb.snapshotNote")}</p>}
@@ -447,21 +459,9 @@ export function CostCalculator({
             className={inputClass}
           />
         </label>
-        <label className="text-sm font-medium text-slate-600 dark:text-slate-300">
-          {t("cost.margin")} (%)
-          <input
-            type="text"
-            inputMode="decimal"
-            value={inputs.targetPricePerUnit === null
-              ? formatDecimal(inputs.marginPercent)
-              : result.subtotal > 0
-                ? formatDecimal((result.marginAmount / result.subtotal) * 100)
-                : t("cost.marginNotAvailable")}
-            readOnly={inputs.targetPricePerUnit !== null}
-            onChange={(e) => update("marginPercent", parseDecimal(e.target.value))}
-            className={inputClass}
-          />
-        </label>
+        <ProfitFields inputs={inputs} inputClass={inputClass} maxMarkup={1_000_000_000}
+          derivedRate={derivedRate} onMode={(mode) => update("profitMode", mode)}
+          onRate={(rate) => update("marginPercent", rate)} />
         <label className="text-sm font-medium text-slate-600 dark:text-slate-300">
           <span className="inline-flex items-center gap-1">
             {t("cost.targetPricePerUnit")} ({unit})
@@ -548,9 +548,14 @@ export function CostCalculator({
           <span>{money(result.subtotal)}</span>
         </div>
         <div className="flex justify-between text-slate-600 dark:text-slate-300">
-          <span>{t("cost.margin")} ({inputs.marginPercent}%)</span>
+          <span>{t(inputs.profitMode === "margin" ? "cost.profitMargin" : "cost.markup")} ({derivedRate ?? formatDecimal(inputs.marginPercent)}%)</span>
           <span>{money(result.marginAmount)}</span>
         </div>
+        {loss > 0 && money(loss) !== money(0) && (
+          <p role="alert" className="font-medium text-red-700 dark:text-red-400">
+            {t("cost.loss", { amount: money(loss) })}
+          </p>
+        )}
         {result.quantityDiscountAmount > 0 && (
           <div className="flex justify-between text-green-700 dark:text-green-400">
             <span>{t("cost.quantityDiscount")} ({result.quantityDiscountPercent}%)</span>

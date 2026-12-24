@@ -3,18 +3,25 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useLocale } from "@/lib/locale";
+import { refreshNotifications } from "@/lib/notificationEvents";
 import { nextAccessorySort, sortAccessories, type AccessorySort, type AccessorySortField } from "@/lib/accessorySort";
 import type { AccessoryMaterial, AccessoryStockMovement } from "@/lib/types";
 
-type ItemInput = Pick<AccessoryMaterial, "name" | "pricePerPack" | "unitsPerPack">;
-type AccessoryDraft = { name: string; pricePerPack: string; unitsPerPack: string; stockQuantity: string };
+type ItemInput = Pick<AccessoryMaterial, "name" | "pricePerPack" | "unitsPerPack" | "minimumStock">;
+type AccessoryDraft = { name: string; pricePerPack: string; unitsPerPack: string; stockQuantity: string; minimumStock: string };
 type AccessoryViewMode = "grid" | "list";
-const inputFromItem = ({ name, pricePerPack, unitsPerPack }: AccessoryMaterial): ItemInput => ({ name, pricePerPack, unitsPerPack });
-const emptyItem: AccessoryDraft = { name: "", pricePerPack: "1", unitsPerPack: "1", stockQuantity: "0" };
+const inputFromItem = ({ name, pricePerPack, unitsPerPack, minimumStock = 0 }: AccessoryMaterial): ItemInput =>
+  ({ name, pricePerPack, unitsPerPack, minimumStock });
+const emptyItem: AccessoryDraft = { name: "", pricePerPack: "1", unitsPerPack: "1", stockQuantity: "0", minimumStock: "0" };
+const draftFromItem = (item: AccessoryMaterial): AccessoryDraft => ({
+  name: item.name, pricePerPack: String(item.pricePerPack), unitsPerPack: String(item.unitsPerPack),
+  stockQuantity: "0", minimumStock: String(item.minimumStock ?? 0),
+});
 const itemInputFromDraft = (draft: AccessoryDraft): ItemInput => ({
   name: draft.name,
   pricePerPack: Number(draft.pricePerPack),
   unitsPerPack: Number(draft.unitsPerPack),
+  minimumStock: Number(draft.minimumStock),
 });
 const viewModeStorageKey = "3dpcc:accessories:view-mode";
 const viewModeChangeEvent = "3dpcc:accessories:view-mode";
@@ -201,6 +208,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
       const body = await response.json();
       if (!response.ok) throw new Error(t(body.error ?? "accessories.error.save"));
       onItemsChanged(body.accessories);
+      refreshNotifications();
       setFormOpen(false); setEditing(null);
       setMessage({ error: false, text: t("accessories.saved") });
     } catch (error) {
@@ -225,6 +233,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? t("settings.stockSaveFailed"));
       onItemsChanged(body.accessories); setMovements(body.movements);
+      refreshNotifications();
       setStockItemId(null); setQuantity("");
       setMessage({ error: false, text: t("settings.stockSaved") });
     } catch (error) {
@@ -236,7 +245,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
   function renderItemActions(item: AccessoryMaterial, compact = false, menuOnly = false) {
     const editableActions = <>
       {canEdit && <>
-        <button type="button" className={`${buttonClass} whitespace-nowrap`} disabled={busy} onClick={() => { setEditing(item); setDraft({ name: item.name, pricePerPack: String(item.pricePerPack), unitsPerPack: String(item.unitsPerPack), stockQuantity: "0" }); setMessage(null); setFormOpen(true); }}>{t("accessories.edit")}</button>
+        <button type="button" className={`${buttonClass} whitespace-nowrap`} disabled={busy} onClick={() => { setEditing(item); setDraft(draftFromItem(item)); setMessage(null); setFormOpen(true); }}>{t("accessories.edit")}</button>
         <button type="button" className={`${buttonClass} whitespace-nowrap`} disabled={busy} onClick={() => { setStockItemId(item.id); setStockAction("receipt"); setQuantity(""); setMessage(null); }}>{t("settings.stockChange")}</button>
       </>}
     </>;
@@ -267,7 +276,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
       {actionMenuIncludesEditable && canEdit && <>
         <button type="button" className={menuButtonClass} onClick={() => {
           setEditing(item);
-          setDraft({ name: item.name, pricePerPack: String(item.pricePerPack), unitsPerPack: String(item.unitsPerPack), stockQuantity: "0" });
+          setDraft(draftFromItem(item));
           setMessage(null);
           setFormOpen(true);
           closeActionMenu();
@@ -390,6 +399,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
         <label className="text-sm">{t("settings.accessoryName")}<input required maxLength={200} className={inputClass} value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} /></label>
         <label className="text-sm">{t("settings.pricePerPack")}<input required type="number" min={0} max={1_000_000_000} step="0.01" className={inputClass} value={draft.pricePerPack} onChange={(event) => setDraft((current) => ({ ...current, pricePerPack: event.target.value }))} /></label>
         <label className="text-sm">{t("settings.unitsPerPack")}<input required type="number" min={1} max={1_000_000} step={1} className={inputClass} value={draft.unitsPerPack} onChange={(event) => setDraft((current) => ({ ...current, unitsPerPack: event.target.value }))} /></label>
+        <label className="text-sm">{t("accessories.minimumStock")}<input required type="number" min={0} max={1_000_000_000} step={1} className={inputClass} value={draft.minimumStock} onChange={(event) => setDraft((current) => ({ ...current, minimumStock: event.target.value }))} /></label>
         <p className="text-sm text-slate-500 sm:col-span-3">{t("settings.costPerUnit")}: {Number.isFinite(Number(draft.pricePerPack) / Number(draft.unitsPerPack)) ? money(Number(draft.pricePerPack) / Number(draft.unitsPerPack)) : "–"}</p>
         <div className="flex gap-2 sm:col-span-3"><button type="submit" className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white">{t("accessories.save")}</button>
           <button type="button" className={buttonClass} onClick={closeModal}>{t("auth.cancel")}</button></div>
@@ -411,6 +421,8 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
                 onChange={(event) => updateCreateDraft(index, "unitsPerPack", event.target.value)} /></label>
               <label className="text-sm">{t("accessories.initialStock")}<input required type="number" min={0} max={1_000_000_000} step={1} className={inputClass} value={entry.stockQuantity}
                 onChange={(event) => updateCreateDraft(index, "stockQuantity", event.target.value)} /></label>
+              <label className="text-sm">{t("accessories.minimumStock")}<input required type="number" min={0} max={1_000_000_000} step={1} className={inputClass} value={entry.minimumStock}
+                onChange={(event) => updateCreateDraft(index, "minimumStock", event.target.value)} /></label>
               <p className="self-end pb-2 text-sm text-slate-500">{t("settings.costPerUnit")}: {Number.isFinite(Number(entry.pricePerPack) / Number(entry.unitsPerPack)) ? money(Number(entry.pricePerPack) / Number(entry.unitsPerPack)) : "–"}</p>
             </div>
           </div>)}
@@ -451,7 +463,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
               <th scope="col" className="w-[27%] break-words px-1 py-2 sm:px-2 md:w-[25%] md:px-3 2xl:w-[28%] 2xl:px-4">{t("accessories.actions")}</th>
             </tr>
           </thead>
-          {sorted.map((item, index) => <tbody key={item.id}
+          {sorted.map((item, index) => <tbody key={item.id} id={`item-${item.id}`}
             className={`${index % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50/70 dark:bg-slate-900/20"} divide-y divide-slate-100 dark:divide-slate-700`}>
             <tr className="transition-colors hover:bg-orange-50/60 dark:hover:bg-slate-700/40">
               <th scope="row" className="min-w-0 px-1 py-2 text-left font-medium sm:px-2 md:px-3 2xl:px-4">
@@ -459,7 +471,7 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
                 {renderItemId(item)}
               </th>
               <td className="px-1 py-2 text-center sm:px-2 md:px-3 2xl:px-4">
-                <span className={`inline-flex max-w-full flex-wrap justify-center gap-x-1 rounded-full px-1.5 py-1 text-[10px] leading-tight sm:px-2 sm:text-xs ${item.stockQuantity ? "bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-300" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300"}`}>
+                <span className={`inline-flex max-w-full flex-wrap justify-center gap-x-1 rounded-full px-1.5 py-1 text-[10px] leading-tight sm:px-2 sm:text-xs ${item.stockQuantity > (item.minimumStock ?? 0) ? "bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-300" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300"}`}>
                   <span>{item.stockQuantity}</span><span>{t("extra.unit")}</span>
                 </span>
               </td>
@@ -476,9 +488,9 @@ export function AccessoryManager({ items, onItemsChanged, initialMovements, canE
       </div>
     ) : (
       <div className="grid gap-4 sm:grid-cols-2">
-        {filtered.map((item) => <article key={item.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+        {filtered.map((item) => <article key={item.id} id={`item-${item.id}`} className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm target:ring-2 target:ring-orange-500 dark:border-slate-700 dark:bg-slate-800">
           <div className="flex items-start justify-between gap-3"><h2 className="break-words text-lg font-semibold">{item.name}</h2>
-            <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium ${item.stockQuantity ? "bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-300" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300"}`}>{item.stockQuantity} {t("extra.unit")}</span></div>
+            <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium ${item.stockQuantity > (item.minimumStock ?? 0) ? "bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-300" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300"}`}>{item.stockQuantity} {t("extra.unit")}</span></div>
           {renderItemId(item)}
           <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
             <div><dt className="text-xs text-slate-500">{t("settings.pricePerPack")}</dt><dd className="mt-1 font-medium">{money(item.pricePerPack)}</dd></div>

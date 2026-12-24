@@ -1,8 +1,10 @@
 import mysql from "mysql2/promise";
+import { readPurchasing, type Purchasing } from "../purchasing";
 import type { AccessoryStockMovement, AppSettings, Customer, MaterialBooking, ParsedPrint, PrintCostInputs, PrintOrder } from "../types";
 import { defaultSettings, materialBookingActiveKey, migrateSettings, preserveAccessoryStock, PrintLinkedToOrderError, printModelKey, type ApplicationDataSnapshot, type DataStore } from "./shared";
 
 async function ensureSchema(pool: mysql.Pool): Promise<void> {
+  await pool.query("CREATE TABLE IF NOT EXISTS purchasing (id INT PRIMARY KEY, data LONGTEXT NOT NULL)");
   await pool.query("CREATE TABLE IF NOT EXISTS customers (id VARCHAR(64) PRIMARY KEY, updated_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL)");
   await pool.query(`
     CREATE TABLE IF NOT EXISTS prints (
@@ -111,7 +113,7 @@ export function createMysqlStore(connectionString?: string): DataStore {
 
   async function saveSettings(settings: AppSettings, preserveManaged = false): Promise<void> {
     await updateSettings((current) => preserveManaged
-      ? { ...settings, nextAccessoryNumber: current.nextAccessoryNumber, accessoryMaterials: current.accessoryMaterials, labelTemplates: current.labelTemplates, productTypes: current.productTypes }
+      ? { ...settings, maintenance: current.maintenance, nextAccessoryNumber: current.nextAccessoryNumber, accessoryMaterials: current.accessoryMaterials, labelTemplates: current.labelTemplates, productTypes: current.productTypes }
       : preserveAccessoryStock(settings, current));
   }
 
@@ -324,8 +326,15 @@ export function createMysqlStore(connectionString?: string): DataStore {
     return rows.map((row) => JSON.parse(row.data) as AccessoryStockMovement);
   }
 
+  async function getPurchasing() {
+    await ready;
+    const [rows] = await pool.query<mysql.RowDataPacket[]>("SELECT data FROM purchasing WHERE id = 1");
+    return readPurchasing(rows[0]?.data);
+  }
+
   async function applyAccessoryStockMovements(
     movements: AccessoryStockMovement[],
+    purchase?: Purchasing,
   ): Promise<"applied" | "duplicate" | "insufficient" | "limit" | "not_found"> {
     await ready;
     const connection = await pool.getConnection();
@@ -339,6 +348,13 @@ export function createMysqlStore(connectionString?: string): DataStore {
         return "not_found";
       }
 
+      if (purchase) {
+        const [state] = await connection.query<mysql.RowDataPacket[]>("SELECT data FROM purchasing WHERE id = 1 FOR UPDATE");
+        if (readPurchasing(state[0]?.data).revision + 1 !== purchase.revision) {
+          await connection.rollback();
+          return "duplicate";
+        }
+      }
       const settings = migrateSettings(JSON.parse(rows[0].data));
       const items = new Map(settings.accessoryMaterials.map((item) => [item.id, item]));
       if (movements.some((movement) => !items.has(movement.accessoryId))) {
@@ -376,6 +392,8 @@ export function createMysqlStore(connectionString?: string): DataStore {
         })),
       };
       await connection.query("UPDATE settings SET data = ? WHERE id = 1", [JSON.stringify(updatedSettings)]);
+      if (purchase) await connection.query("INSERT INTO purchasing (id, data) VALUES (1, ?) ON DUPLICATE KEY UPDATE data = VALUES(data)",
+        [JSON.stringify(purchase)]);
       for (const movement of movements) {
         await connection.query(
           "INSERT INTO accessory_stock_movements (id, accessory_id, created_at, reference_key, data) VALUES (?, ?, ?, ?, ?)",
@@ -425,6 +443,8 @@ export function createMysqlStore(connectionString?: string): DataStore {
       await connection.query("DELETE FROM orders");
       await connection.query("DELETE FROM settings");
       await connection.query("INSERT INTO settings (id, data) VALUES (1, ?)", [JSON.stringify(data.settings)]);
+      await connection.query("INSERT INTO purchasing (id, data) VALUES (1, ?) ON DUPLICATE KEY UPDATE data = VALUES(data)",
+        [JSON.stringify(data.purchasing)]);
       await connection.query("DELETE FROM customers");
       for (const customer of data.customers ?? []) {
         await connection.query("INSERT INTO customers (id, updated_at, data) VALUES (?, ?, ?)", [customer.id, customer.updatedAt, JSON.stringify(customer)]);
@@ -523,6 +543,7 @@ export function createMysqlStore(connectionString?: string): DataStore {
     saveMaterialBooking,
     listAccessoryStockMovements,
     applyAccessoryStockMovements,
+    getPurchasing,
     importAccessoryStockMovements,
     replaceApplicationData,
   };

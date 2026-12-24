@@ -5,6 +5,7 @@ import { defaultCostInputs } from "./costCalculator";
 import {
   calculateOrderSnapshot, createOrderCalculation, orderCalculationMatchesItems,
   orderCalculationSnapshotSchema,
+  plannedCosts, compareOrderCosts, orderActualsSchema,
 } from "./orderCalculation";
 import type { ParsedPrint, PrintOrder } from "./types";
 
@@ -95,6 +96,40 @@ test("multiple positions share labor, packaging and shipping only once", () => {
   assert.equal(orderCalculationMatchesItems({
     ...order, items: snapshot.items.map(({ printId, quantity }) => ({ printId, quantity })).reverse(),
   }, snapshot), true);
+});
+
+test("actuals add failures once and compare against discounted net revenue without changing the plan", () => {
+  const snapshot = createOrderCalculation(order, [{ print, costInputs: null }], defaultSettings);
+  snapshot.inputs = { laborMinutes: 0, packagingCost: 0, shippingCost: 10,
+    marginPercent: 20, discountPercent: 10, vatPercent: 19 };
+  snapshot.items = [{ ...snapshot.items[0], quantity: 2, materialCost: 50, extraCost: 0, energyCost: 0, machineCost: 0 }];
+  const totals = calculateOrderSnapshot(snapshot).totals;
+  const actuals = plannedCosts(totals);
+  assert.equal(compareOrderCosts(totals, actuals).difference, 0);
+  actuals.laborCost = 5;
+  actuals.failures.push({ reason: "Jam", minutes: 45, grams: 12, cost: 3 },
+    { reason: "Warping", minutes: 14, grams: 4, cost: 1 });
+  assert.deepEqual(compareOrderCosts(totals, actuals), {
+    failureCost: 4, actualCost: 119, difference: 9, plannedProfit: 7, actualProfit: -2,
+  });
+  assert.equal(totals.subtotal, 110);
+  assert.equal(orderActualsSchema.safeParse(actuals).success, true);
+  actuals.failures[0].reason = " ";
+  assert.equal(orderActualsSchema.safeParse(actuals).success, false);
+  actuals.failures[0].reason = "Jam";
+  actuals.failures[0].cost = -1;
+  assert.equal(orderActualsSchema.safeParse(actuals).success, false);
+});
+
+test("saved margin excludes shipping and cannot reach 100 percent", () => {
+  const snapshot = createOrderCalculation(order, [{ print, costInputs: null }], defaultSettings);
+  snapshot.inputs = { profitMode: "margin", laborMinutes: 0, packagingCost: 0, shippingCost: 10,
+    marginPercent: 20, discountPercent: 0, vatPercent: 0 };
+  snapshot.items = [{ ...snapshot.items[0], quantity: 1, materialCost: 100, extraCost: 0, energyCost: 0, machineCost: 0 }];
+  const saved = orderCalculationSnapshotSchema.parse(snapshot);
+  assert.equal(calculateOrderSnapshot(saved).totals.totalPrice, 135);
+  snapshot.inputs.marginPercent = 100;
+  assert.equal(orderCalculationSnapshotSchema.safeParse(snapshot).success, false);
 });
 
 test("shipping is excluded from margin but still subject to the order discount and tax", () => {

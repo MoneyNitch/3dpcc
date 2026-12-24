@@ -1,14 +1,103 @@
 # 3D-PCC (3D-PrintCostCalc)
 
-Local 3D printing cost calculator. It uploads `*.gcode.3mf` files exported by
-Bambu Studio or OrcaSlicer, reads material, weight (model, supports, prime
-tower and total) and multi-color information, and calculates print costs.
+3D-PCC is a self-hosted 3D printing cost calculator and workshop manager.
+Import `*.gcode.3mf` files from Bambu Studio or OrcaSlicer, or enter a print
+manually. Calculate prices, create quotes and invoices, schedule orders across
+printers and track material stock, purchases and actual production costs.
 
 > Important Note: This project is not intended for use on the public network and may pose a risk. Please use it only on a private network at this time.
 
 > This project is a hobby project and is currently in Early Access. It is still
 > under active development, so errors, missing features, or incomplete
 > functionality may occur. Feedback and suggestions are welcome. This is my first open-source project, and I also plan to program a large part of it using AI, since I wanted to test it out. 
+
+## Table of contents
+
+- [Quick start with Docker Hub](#quick-start-with-docker-hub)
+  - [Docker Compose](#docker-compose-with-the-published-image) · [Updates](#updating-the-published-image)
+- [Screenshots](#screenshots) · [Features](#features) · [Roadmap](#roadmap)
+  - [Original archives](#original-archive-downloads) · [Backup and restore](#backup-and-restore)
+  - [Background 3D calculation](#background-3d-calculation-on-slower-systems) · [Spoolman and FilaMan](#external-filament-databases-spoolman-and-filaman)
+- [Running from source](#requirements) · [Usage](#usage) · [Production](#production) · [Installation scripts](#installation-scripts)
+- [Login and roles](#login-and-roles) · [Mobile access](#access-from-a-mobile-device) · [Language packs](#custom-language-packs)
+- [Customers and orders](#customers-and-order-workflow) · [Accessory labels](#accessory-label-designer)
+- [Building a Docker image](#docker) · [Resource limits](#optional-hard-cpu-and-memory-limits)
+- [Changing the port](#changing-the-port) · [Raspberry Pi / ARM](#raspberry-pi--arm-troubleshooting) · [Database backends](#database-backends)
+- [Updates and offline operation](#changelog-update-checks-and-offline-operation) · [Support report](#support-report) · [Changelog](./CHANGELOG.md)
+
+## Quick start with Docker Hub
+
+Install Docker Desktop or Docker Engine and start Docker. The
+[published image](https://hub.docker.com/r/moneynitch/3d-pcc) includes Node.js
+and SQLite. You do not need to clone this repository or build the app.
+Choose **either** the commands below **or** the Compose setup.
+
+```bash
+docker pull moneynitch/3d-pcc:latest
+docker run -d --name 3d-pcc --restart unless-stopped -p 127.0.0.1:3000:3000 -v 3d-pcc-data:/app/data moneynitch/3d-pcc:latest
+```
+
+1. Open [http://127.0.0.1:3000](http://127.0.0.1:3000) on the Docker host.
+2. On a fresh installation, sign in with `admin` / `admin`. Change **both**
+   the username and password, then complete setup in **Settings**.
+3. Add your printer and material prices, then import or enter your first print.
+
+The examples bind to the local machine only. To use another host port, change
+`127.0.0.1:3000:3000` to `127.0.0.1:8080:3000` and open port `8080`.
+For private LAN access, replace `127.0.0.1` with the Docker host's private IP
+after securing the initial account. Do not expose the app to the public internet.
+
+Docker creates the named volume `3d-pcc-data` for the database, uploads,
+configuration and encryption key. **Keep this volume when replacing the
+container.** If you already use the repository's `./data` directory, keep
+that mount instead: a new volume starts with an empty installation.
+
+### Docker Compose with the published image
+
+Save this as `compose.yaml` in an empty directory:
+
+```yaml
+services:
+  app:
+    image: moneynitch/3d-pcc:latest
+    container_name: 3d-pcc
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - data:/app/data
+
+volumes:
+  data:
+    name: 3d-pcc-data
+```
+
+Run `docker compose up -d` in that directory, then follow the first-login
+steps above. To stop the app, run `docker compose down` without `-v`.
+For either installation method, check startup logs with `docker logs 3d-pcc`.
+
+### Updating the published image
+
+Create and download a [backup](#backup-and-restore) first. Pulling `latest`
+alone does not update a running container.
+
+**Docker Compose:** In the directory containing `compose.yaml`, run:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+**Docker CLI:** For the default quick start, run the following. If you changed
+the port, data mount or environment variables, reuse your original settings
+in the final command.
+
+```bash
+docker pull moneynitch/3d-pcc:latest
+docker stop 3d-pcc
+docker rm 3d-pcc
+docker run -d --name 3d-pcc --restart unless-stopped -p 127.0.0.1:3000:3000 -v 3d-pcc-data:/app/data moneynitch/3d-pcc:latest
+```
 
 ## Screenshots
 
@@ -48,7 +137,13 @@ tower and total) and multi-color information, and calculates print costs.
   with confirmation. Archiving does not delete files or affect linked orders.
 - Local SQLite storage for all prints in `data/3d-pcc.db`
 - Cost calculator for material, electricity, machine wear, labor, packaging,
-  profit margin and tax
+  profit and tax. Prints and orders default to markup on cost (including older
+  records). Choose `profitMode: "margin"` instead of `"markup"` to apply
+  `marginPercent` to the net selling price before discounts (below 100%).
+  Shipping is excluded from both bases on orders. A target price overrides
+  the print rate. Both calculators warn when discounted net revenue falls
+  below cost. Print material prices show their source: manual, external spool,
+  type and color, type only, first listed material or default price.
 - Configurable material prices, printer profiles and cost settings
 - Company sender details for invoice and quote templates are configured under
   **Settings → General**
@@ -69,8 +164,31 @@ tower and total) and multi-color information, and calculates print costs.
   The order history records creation, every saved change and completion times.
   Assign active orders to configured printers in the order form. The print schedule
   shows each printer's queue and expected occupancy from saved print times multiplied
-  by order quantities; unknown print times are called out instead of guessed.
+  by saved print quantities and order quantities; missing plate times are not guessed.
   Queues initially sort by due date and then priority and can be manually reordered.
+  The **Production calendar** (`/calendar`) follows these queues for open and
+  in-progress orders. It estimates full durations from now, with continuous
+  operation outside recorded downtime and no allowance for setup. The Monday–Sunday view
+  shows remaining free time per printer and day in browser local time. Set a
+  printer and optional earliest start, or clear the start and save to return
+  to automatic scheduling. Requested times are stored in UTC. Earlier jobs
+  take precedence; shifted starts and finishes beyond the due day are flagged.
+  Missing durations block estimates for later jobs on the same printer.
+  Open orders without a printer show estimated finish times on all configured
+  printers at their queue position. Each suggestion assumes other unassigned
+  jobs are still unassigned. Check compatibility manually before accepting the
+  earliest known finish. Assigning one job refreshes the remaining suggestions.
+  Under **Printer downtime**, users with `settings.write` can add, edit,
+  remove or end printer outages. Omit the end to block the printer until
+  release. Periods use local input times stored in UTC. Jobs must fit in one
+  continuous gap; overlapping outages count only once towards lost capacity.
+  The weekly schedule and printer recommendations use the same restrictions.
+  For assigned open and in-progress orders blocked by indefinite downtime or
+  expected to miss their due day, the bell links to the affected calendar row.
+  Overdue notices take priority. The calendar lists earlier known finishes
+  on other printers using the saved earliest start and the queue position
+  after reassignment. Switching printers is manual; check compatibility and
+  the impact on later jobs first.
   Edit per-unit material, accessory, electricity and machine costs for each position;
   position quantities come from the order. Labor, packaging and shipping are charged
   once per order. Margin excludes shipping; the explicit order discount and tax
@@ -86,6 +204,144 @@ tower and total) and multi-color information, and calculates print costs.
   completed-order statistics use them, with the original calculation fallback for
   older orders without a snapshot. Statistics show different currencies separately
   rather than adding or converting their values.
+- **Actual costs** in order details compares the latest saved order calculation
+  with actual net costs for the whole order. Start a draft from planned costs,
+  adjust each category **excluding failed prints**, and record up to 100 failed
+  prints with cause, minutes, grams and loss cost. Only the entered loss cost
+  is added per failure. Profit uses the discounted net selling price, not tax
+  or payments received. Saving actuals does not change invoices, planned prices
+  or inventory. Actuals are included in backups and retained when recalculating.
+  **Decimal places** controls only the display of monetary values in this
+  section (0–6, default 2). The browser remembers the preference across orders.
+  Changing it does not round stored costs or calculations.
+- **Statistics** summarizes completed orders with saved actual
+  costs and a calculation matching the current order items and quantities.
+  Users with `documents.read` see coverage, actual costs, profit and failed
+  prints separately per currency. Statistics also compares planned and actual
+  results and groups failures by cause, with wasted time and material totals.
+  Select a production metric to chart net revenue after discounts,
+  actual cost, profit, failure count or failure cost. Filter by the last 30 days,
+  year to date or inclusive dates. The latest completion event determines the
+  server-local day (last update for legacy orders without a completion event).
+  Bounded periods of up to 32 days show daily totals, otherwise monthly totals.
+  Periods without actuals are omitted. The separate print overview and estimated
+  revenue cards remain all-time figures.
+  Selecting both dates compares each metric with the immediately preceding
+  period of equal length in the same currency. Changes use the absolute prior
+  value as denominator, so a smaller loss is an improvement. Zero baselines
+  and changes too small to show as a percentage use absolute differences.
+  Missing actuals are not treated as zero. Higher revenue or profit and lower
+  costs or failure counts are marked as improvements, without adjusting for
+  changes in order volume.
+- **Shopping list** (`/shopping`) plans materials for open and in-progress
+  orders. It requires Orders and read access to documents, settings and prints.
+  Reload to recalculate. Each position uses the order quantity multiplied by
+  the saved print quantity. Filament includes all plates. Select 30 (default),
+  60 or 90 days of coverage before editing drafts. The larger of reservations
+  and projected usage (90-day net consumption scaled to the target) plus minimum
+  stock is reduced by current stock and outstanding purchase quantities.
+  Same-name filament is pooled across Spoolman/FilaMan before calculating demand.
+  Missing stock data is listed separately, never treated as zero.
+  Catalog accessories already consumed for an order reduce its reservation.
+  Print-level bookings cannot be attributed to an order and are not deducted
+  from demand. The list replenishes minimum stock even for unreserved items,
+  rounds purchases up to whole packs and totals accessory costs only.
+  Reservations never modify stock or block bookings.
+- **Order deadlines** use the recommended supplier's lead time (default five
+  Monday–Friday workdays) and safety buffer (default two calendar days).
+  Without a recommendation, the same defaults are marked as estimates.
+  The earlier of projected depletion at the 90-day usage rate and the first
+  reservation date exceeding supply determines the need date. Undated demand
+  counts today; open deliveries count as available and minimum stock is protected.
+  Subtract the buffer, roll weekends back to Friday, then subtract workdays.
+  Holidays are not included. Deadlines are independent of target coverage.
+- **Purchasing** on the same page requires settings write access for changes.
+  Manage suppliers and record orders locally; nothing is sent to a supplier.
+  Outstanding accessory units reduce purchase suggestions but not reservations.
+  Order by pack, receive by unit, and cancel any undelivered balance. Each
+  partial or full receipt updates accessory stock and history together. Supplier,
+  pack size, currency and prices are saved with the order, not written back to
+  calculations. Filament is recorded in grams at a price per kg; update
+  Spoolman/FilaMan separately on receipt: only undelivered grams count as incoming.
+  **Purchase prices** appears after the first receipt. It compares suppliers by
+  average price weighted by received quantity and shows each order line once,
+  newest order first. Prices are per accessory unit or kg of filament, grouped
+  by currency and accessory ID or case-insensitive filament name (excluding
+  generated spool suffixes). Use distinct names for different filament variants.
+  **Supplier performance** on the shopping list compares final receipts against
+  the lead time saved at ordering (Monday–Friday, no safety buffer, five workdays
+  for older records). Only completed orders count towards punctuality, split
+  deliveries and average delivery time. Delays average late completions only.
+  Durations use calendar days. Open partial and overdue orders are listed
+  separately. Received quantities from cancelled orders count only for prices.
+  These metrics do not change price-based recommendations.
+  Shopping suggestions recommend the current supplier with the lowest weighted
+  average in the selected currency. Estimated savings compare that average with
+  the last purchase price for the suggested whole packs or rounded-up grams.
+  These historical estimates are not live quotes and do not change order prices.
+  Under **New purchase order**, choose **Split by supplier** to prepare editable
+  drafts using those averages per current pack or kg. Items without a match
+  need a supplier selection. Review each section before saving all orders in
+  one transaction. Drafts are not saved on reload; no order is sent externally.
+  Set flat shipping, an optional free-shipping threshold and a minimum goods
+  value per supplier and currency. Unset fees and minimums default to zero.
+  The comparison ranks the original split and single suppliers with historical
+  prices for every item by total including shipping. Each order qualifies for
+  free shipping at or above the threshold. Minimum shortfalls trigger a warning
+  without blocking saves. Orders retain their original supplier terms; shipping
+  is excluded from historical material prices.
+- **Purchase statistics** on the Statistics page uses the same read permissions
+  as the shopping list. Monthly and all-time supplier spending counts received
+  goods at order prices, with original shipping once on first receipt, separately
+  by currency. These are not payment records. Received quantities are shown
+  alongside accessory consumption and confirmed filament usage net of reversals
+  in the booking month. Filament names must match apart from case and generated
+  spool suffixes; adjustments and unconfirmed bookings are excluded.
+- **Inventory value and coverage** in Statistics uses current catalog pack
+  prices and live Spoolman/FilaMan weights and prices in the configured currency.
+  Missing weights, prices or unavailable providers make the value a subtotal.
+  Coverage divides physical stock before reservations by average daily net
+  consumption over 30, 90 (default) or 365 calendar days including today.
+  Spools match by provider, connection URL and ID. Unknown stock or non-positive
+  usage yields no forecast. Reload to refresh stock.
+- The notification bell in the sidebar, mobile header and classic navigation
+  counts active overdue orders, due maintenance tasks and accessories at or
+  below their minimum stock. Set the threshold when creating or editing an
+  accessory (default 0, meaning empty). Opening a notice links to the relevant
+  page; it remains active until resolved. The bell refreshes on opening and
+  every minute while visible. Order alerts respect the Orders feature and
+  `documents.read`; maintenance and stock alerts require `settings.read`.
+  Reorder alerts appear at **14 days of coverage or less**, using the previous
+  90 calendar days including today, regardless of the Statistics selector.
+  The minimum-stock alert takes precedence for accessories. Spool alerts need
+  read access to settings, documents and prints. Live stock is checked for
+  recent consumption or reserved spools. Missing weights or non-positive net
+  usage produce no coverage estimate; provider errors leave other alerts available.
+  With shopping access, a due order deadline replaces the 14-day notice for
+  the same material, but never replaces a minimum-stock alert.
+- **Maintenance** shows each printer's estimated operating hours. Set the
+  starting value to hours **not already included** in completed assigned orders.
+  All plates, quantities and logged failure minutes count, even without a saved
+  calculation. If an order lacks complete print times only its failure minutes
+  count. This is not live telemetry: changing assignments, completion status,
+  print times or failures changes the reading. Set the starting value before
+  adding tasks. Each task can use operating hours, server calendar days or both.
+  The first threshold reached makes it due. Confirming service records the
+  reading, date, task and optional note, then restarts both intervals.
+  Editing a task preserves its baseline; removing it retains its history.
+  Viewing requires `settings.read`, changes require `settings.write`.
+  Maintenance records are part of application backups.
+- **Printer profitability** in Statistics is an all-time estimate independent
+  of the date filter. Only completed orders with valid actuals, an assigned
+  printer profile and the current settings currency count. Contribution is
+  actual profit plus estimated depreciation using the current purchase price
+  and lifetime hours. Regular print hours include all plates and quantities;
+  missing durations skip the regular depreciation for that order. Failed
+  prints use their logged minutes. Depreciation is capped by actual machine
+  costs per order, loss cost per failure and the purchase price overall.
+  Remaining orders are rounded up from the unrecovered amount divided by
+  average contribution per order. No forecast is given without a purchase
+  price or positive average. Changing profiles or print times revises estimates.
 - **Products** stores a 3MF file per product type. Configure a unique prefix and
   zero-padded sequence length for each type, then generate up to 1000 serial
   numbers at a time and download the batch as CSV. The next number is advanced
@@ -296,6 +552,9 @@ service, so a failure does not prevent selecting spools from the other one.
 > I’d be happy to receive any suggestions.
 
 ## Requirements
+
+The following requirement applies only to running from source. For a
+prebuilt installation, use the [Docker Hub quick start](#quick-start-with-docker-hub).
 
 - **Node.js >= 22**. This is required by `better-sqlite3`; older versions can
   cause `SIGSEGV` crashes because of native Node ABI incompatibilities.
@@ -694,7 +953,12 @@ the background after the terminal is closed. For normal development, use
 
 ## Docker
 
-The app can also be run as a container, without installing Node.js locally.
+### Building from source
+
+The repository's `docker-compose.yml` builds a local image from your checkout
+and mounts `./data`. To install without building, use the
+[published Docker Hub image](#quick-start-with-docker-hub) instead.
+To build locally, run this from the repository root:
 
 ```bash
 docker compose up --build -d

@@ -1,8 +1,49 @@
 # Changelog
 
-## Unreleased
+## v0.10.0 — Production scheduling, purchasing and profitability
+
+### Production and maintenance
+- The weekly production calendar shows each printer's queue, remaining capacity
+  and estimated finish times. Set an earliest start for an order or compare
+  available printers before assigning an open order.
+- Record fixed or open-ended printer downtime. Jobs move to the next gap long
+  enough for the whole print. Overlapping outages count only once.
+- The calendar flags blocked orders and delivery dates at risk. It suggests
+  faster alternatives without changing existing printer assignments.
+- Schedule maintenance by operating hours, calendar days or whichever comes
+  first. Record initial meter readings, completed tasks and service notes.
+- The notification bell links to overdue orders, scheduling conflicts, due
+  maintenance and stock alerts. Overdue orders get only one warning.
+
+### Inventory and purchasing
+- The shopping list combines open and in-progress order reservations, minimum
+  stock, recent consumption and outstanding purchases. Choose 30, 60 or 90 days
+  of coverage and see when to order based on lead times and safety buffers.
+- Manage suppliers, compare historical prices and split purchase drafts by
+  supplier. Compare the split with single-supplier offers including shipping,
+  free-shipping thresholds and minimum order warnings.
+- Record partial or full deliveries and cancel outstanding quantities. Accessory
+  receipts update local stock. Filament receipts are recorded without changing
+  inventory in Spoolman or FilaMan.
+- Statistics shows spending by receipt month, supplier delivery performance,
+  purchased versus consumed quantities, inventory value and estimated days of
+  stock remaining.
+
+### Costs and profitability
+- Choose between markup on cost and margin on the selling price, or set a
+  target price for a print. Both calculators warn when a sale falls below
+  cost. Print calculations also show where each material price came from.
+- Compare estimated and actual order costs, including individual failed prints,
+  without changing quotes, invoices or stock. Display actual costs with zero
+  to six decimal places without rounding stored values.
+- Compare production results across periods in Statistics and track each
+  printer's profitability and estimated payback.
 
 ### Changed
+- Queue estimates now include the saved print quantity, order quantity and
+  print times for all plates. Missing durations leave later estimates unknown.
+- Backups and database transfers include purchasing records, maintenance
+  history and printer downtime. Older backups remain supported.
 - Restoring uploaded or automatic backups now prompts for their original password,
   including backups created before an automatic backup password change.
 - Creating or editing a user now opens a dialog in User management.

@@ -1,19 +1,55 @@
 import { z } from "zod";
 import { CURRENCY_CODES } from "./currency";
-import { calculateAllPlatesCost, defaultCostInputs } from "./costCalculator";
+import { calculateAllPlatesCost, defaultCostInputs, profitAmount, validProfitRate } from "./costCalculator";
 import type { AppSettings, ParsedPrint, PrintCostInputs, PrintOrder } from "./types";
 
 const amount = z.number().finite().min(0).max(1_000_000_000);
 const percent = z.number().finite().min(0).max(100);
+
+export const orderActualsSchema = z.strictObject({
+  materialTotal: amount,
+  extraCostsTotal: amount,
+  energyCost: amount,
+  machineCost: amount,
+  laborCost: amount,
+  packagingCost: amount,
+  shippingCost: amount,
+  failures: z.array(z.strictObject({
+    reason: z.string().trim().min(1).max(200),
+    minutes: amount,
+    grams: amount,
+    cost: amount,
+  })).max(100),
+});
+export type OrderActuals = z.infer<typeof orderActualsSchema>;
+
+type OrderTotals = ReturnType<typeof calculateOrderSnapshot>["totals"];
+
+export function plannedCosts(totals: OrderTotals): OrderActuals {
+  const { materialTotal, extraCostsTotal, energyCost, machineCost, laborCost, packagingCost, shippingCost } = totals;
+  return { materialTotal, extraCostsTotal, energyCost, machineCost, laborCost, packagingCost, shippingCost, failures: [] };
+}
+
+export function compareOrderCosts(totals: OrderTotals, actuals: OrderActuals) {
+  const failureCost = actuals.failures.reduce((sum, failure) => sum + failure.cost, 0);
+  const actualCost = actuals.materialTotal + actuals.extraCostsTotal + actuals.energyCost +
+    actuals.machineCost + actuals.laborCost + actuals.packagingCost + actuals.shippingCost + failureCost;
+  const revenue = totals.priceBeforeVat - totals.quantityDiscountAmount;
+  return {
+    failureCost, actualCost, difference: actualCost - totals.subtotal,
+    plannedProfit: revenue - totals.subtotal, actualProfit: revenue - actualCost,
+  };
+}
 
 export const orderCalculationInputsSchema = z.strictObject({
   laborMinutes: amount,
   packagingCost: amount,
   shippingCost: amount,
   marginPercent: percent,
+  profitMode: z.enum(["markup", "margin"]).optional(),
   vatPercent: percent,
   discountPercent: percent,
-});
+}).refine(validProfitRate, { path: ["marginPercent"], message: "Profit margin must be below 100%." });
 
 export const orderItemCostsSchema = z.strictObject({
   printId: z.uuid(),
@@ -55,6 +91,7 @@ export function createOrderCalculation(
       packagingCost: settings.costs.packagingCost,
       shippingCost: 0,
       marginPercent: settings.costs.marginPercent,
+      profitMode: "markup",
       vatPercent: settings.costs.vatPercent,
       discountPercent: 0,
     },
@@ -104,7 +141,7 @@ export function calculateOrderSnapshot(snapshot: OrderCalculationSnapshot) {
   const laborCost = inputs.laborMinutes / 60 * snapshot.laborRatePerHour;
   const subtotal = materialTotal + extraCostsTotal + energyCost + machineCost +
     laborCost + inputs.packagingCost + inputs.shippingCost;
-  const marginAmount = (subtotal - inputs.shippingCost) * inputs.marginPercent / 100;
+  const marginAmount = profitAmount(subtotal - inputs.shippingCost, inputs);
   const priceBeforeVat = subtotal + marginAmount;
   const quantityDiscountAmount = priceBeforeVat * inputs.discountPercent / 100;
   const vatAmount = (priceBeforeVat - quantityDiscountAmount) * inputs.vatPercent / 100;

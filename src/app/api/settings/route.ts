@@ -80,6 +80,7 @@ export async function PUT(req: NextRequest) {
     accessoryMaterials: currentSettings.accessoryMaterials,
     labelTemplates: currentSettings.labelTemplates,
     productTypes: currentSettings.productTypes,
+    maintenance: currentSettings.maintenance,
   };
   if (authEnabled()) {
     const user = await requestIdentity(req, true);

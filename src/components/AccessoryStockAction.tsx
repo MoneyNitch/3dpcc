@@ -1,5 +1,7 @@
 "use client";
 
+import { refreshNotifications } from "@/lib/notificationEvents";
+
 import { useState } from "react";
 import type { AccessoryMaterial } from "@/lib/types";
 import { useLocale } from "@/lib/locale";
@@ -43,6 +45,7 @@ export function AccessoryStockAction({ source, sourceId, canBook, beforeBook, on
       }
       onBooked?.(body.accessories);
       setMessage({ error: false, text: t("accessory.stockBooked") });
+      refreshNotifications();
     } catch (error) {
       console.error("Could not book accessory consumption:", error);
       setMessage({ error: true, text: t("accessory.stockFailed") });

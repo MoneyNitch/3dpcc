@@ -7,7 +7,9 @@ import { updateSettings } from "@/lib/db";
 import { assignAccessoryNumbers } from "@/lib/db/shared";
 
 const input = accessorySchema.omit({ id: true, stockQuantity: true, numericId: true });
-const createInput = input.extend({ stockQuantity: accessorySchema.shape.stockQuantity });
+const createInput = input.extend({
+  stockQuantity: accessorySchema.shape.stockQuantity, minimumStock: accessorySchema.shape.minimumStock.default(0),
+});
 const schema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("create"), item: createInput }),
   z.strictObject({ action: z.literal("createMany"), items: z.array(createInput).min(1).max(1000) }),
@@ -15,7 +17,8 @@ const schema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("delete"), id: z.string().min(1).max(100), expected: input }),
 ]);
 const sameItem = (left: z.infer<typeof input>, right: z.infer<typeof input>) =>
-  left.name === right.name && left.pricePerPack === right.pricePerPack && left.unitsPerPack === right.unitsPerPack;
+  left.name === right.name && left.pricePerPack === right.pricePerPack && left.unitsPerPack === right.unitsPerPack &&
+  (left.minimumStock ?? 0) === (right.minimumStock ?? 0);
 
 export async function POST(request: Request) {
   const denied = await authorize(request, "settings.write");

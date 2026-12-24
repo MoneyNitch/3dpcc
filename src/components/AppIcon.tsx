@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 
-type IconName = "box" | "chevronDown" | "clock" | "moon" | "palette" | "pencil" | "printer" | "scale" | "sun" | "invoice" | "quote" | "orders" | "users" | "accessories" | "chart" | "settings" | "code" | "account" | "logout";
+type IconName = "basket" | "box" | "chevronDown" | "clock" | "moon" | "palette" | "pencil" | "printer" | "scale" | "sun" | "invoice" | "quote" | "orders" | "calendar" | "users" | "accessories" | "chart" | "settings" | "code" | "account" | "logout";
 
 const icons: Record<IconName, ReactNode> = {
+  basket: <path d="m6 10 4-7m8 7-4-7M2 10h20l-3 11H5L2 10Zm8 4v3m4-3v3" />,
   box: <>
     <path d="m12 3 9 5-9 5-9-5 9-5Z" />
     <path d="M3 8v8l9 5 9-5V8" />
@@ -39,6 +40,7 @@ const icons: Record<IconName, ReactNode> = {
   invoice: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z" /><path d="M9 8h6M9 12h6" /></>,
   quote: <><path d="M5 3h10l4 4v14H5z" /><path d="M15 3v5h4M8 12h8M8 16h6" /></>,
   orders: <><path d="M4 5h16v15H4zM4 9h16M8 3v4m8-4v4" /><path d="m8 15 2 2 5-5" /></>,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 4h2m4 0h2m-8 3h2" /></>,
   users: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v1" /></>,
   accessories: <><path d="M4 7h16v13H4zM3 4h18v3H3zM9 11h6" /></>,
   chart: <><path d="M4 20h16M7 17v-5m5 5V6m5 11V9" /></>,

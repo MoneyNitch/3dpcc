@@ -13,7 +13,8 @@ import {
   listOrders,
 } from "@/lib/db";
 import { defaultCostInputs } from "@/lib/costCalculator";
-import type { AccessoryStockMovement, ExtraCostItem } from "@/lib/types";
+import type { AccessoryStockMovement } from "@/lib/types";
+import { addAccessoryUsage, consumptionKey } from "@/lib/accessoryUsage";
 
 const manualSchema = z.strictObject({
   action: z.enum(["receipt", "adjustment"]),
@@ -115,7 +116,7 @@ export async function POST(request: Request) {
           quantity: -quantity,
           kind: "consumption" as const,
           reference,
-          referenceKey: `consumption:${data.source}:${data.sourceId}:${accessoryId}`,
+          referenceKey: consumptionKey(data.source, data.sourceId, accessoryId),
           createdAt: new Date().toISOString(),
         };
       });
@@ -135,20 +136,5 @@ export async function POST(request: Request) {
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return errorResponse(error);
-  }
-}
-
-function addAccessoryUsage(usage: Map<string, number>, items: ExtraCostItem[], multiplier: number) {
-  for (const item of items) {
-    if (!item.accessoryId) continue;
-    const quantity = item.quantity * multiplier;
-    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-      throw new ApiError(400, "validation_error", "Zubehörmengen müssen positive ganze Zahlen sein.");
-    }
-    const total = (usage.get(item.accessoryId) ?? 0) + quantity;
-    if (!Number.isSafeInteger(total) || total > 1_000_000_000) {
-      throw new ApiError(400, "stock_limit", "Der Zubehörverbrauch überschreitet die zulässige Höchstmenge.");
-    }
-    usage.set(item.accessoryId, total);
   }
 }

@@ -25,6 +25,7 @@ test("encrypted full backups restore application records, auth and local files",
     import { createOrderCalculation } from ${url("./orderCalculation.ts")};
     import { materialBookingActiveKey } from ${url("./db/shared.ts")};
     import { POST as accessoryStockPost } from ${url("../app/api/accessory-stock/route.ts")};
+    import { POST as maintain } from ${url("../app/api/maintenance/route.ts")};
     import { createLabelTemplate } from ${url("./labelTemplates.ts")};
     import { PUT as restoreViaApi } from ${url("../app/api/backup/route.ts")};
 
@@ -112,6 +113,7 @@ test("encrypted full backups restore application records, auth and local files",
     const gcode = Buffer.from("G28\\nG1 X10");
     await db.saveOrder({
       id: orderId, customerName: "Backup customer", status: "in_progress", dueDate: "2026-12-01",
+      plannedStart: "2026-11-29T14:00:00.000Z",
       customerId: customer.id, customerSnapshot: customer,
       paymentStatus: "paid", paidAmount: 50, paymentCurrency: "EUR", paymentMethod: "Card",
       shippingStatus: "shipped", shippingMethod: "Parcel", trackingNumber: "BACKUP123",
@@ -130,16 +132,57 @@ test("encrypted full backups restore application records, auth and local files",
       print, costInputs: await db.getPrintCostInputs(id),
     }], await db.getSettings());
     orderCalculation.inputs.shippingCost = 9;
-    await db.saveOrder({ ...savedOrder, calculation: orderCalculation });
+    const actuals = { materialTotal: 5, extraCostsTotal: 0, energyCost: 1, machineCost: 2,
+      laborCost: 3, packagingCost: 0, shippingCost: 9,
+      failures: [{ reason: "Adhesion", minutes: 30, grams: 8.5, cost: 2 }] };
+    await db.saveOrder({ ...savedOrder, calculation: orderCalculation, actuals });
+    const printerId = settings.printers[0].id;
+    const change = (revision, action) => maintain(new Request("http://localhost/api/maintenance", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ printerId, revision, action }),
+    }));
+    assert.equal((await change(0, { action: "task", name: "Clean", hours: null, days: null })).status, 400);
+    assert.equal((await change(0, { action: "start", startHours: 12 })).status, 200);
+    assert.equal((await change(0, { action: "start", startHours: 55 })).status, 409);
+    const added = await change(1, { action: "task", name: "Clean", hours: 25, days: 60 });
+    assert.equal(added.status, 200);
+    const task = (await added.json()).state.tasks[0];
+    await db.saveOrder({ ...savedOrder, printerId, status: "completed", calculation: orderCalculation, actuals });
+    const completed = await change(2, { action: "complete", id: task.id, note: "Done" });
+    assert.equal(completed.status, 200);
+    const downtime = { action: "downtime", reason: "Repair", start: "2020-01-01T00:00:00.000Z", end: null };
+    assert.equal((await change(3, { ...downtime, end: downtime.start })).status, 400);
+    const blocked = await change(3, downtime);
+    assert.equal(blocked.status, 200);
+    const period = (await blocked.json()).state.downtimes[0];
+    assert.equal(period.end, null);
+    assert.equal((await change(3, { action: "release", id: period.id })).status, 409);
+    const released = await change(4, { action: "release", id: period.id });
+    assert.equal(released.status, 200);
+    const maintenance = (await released.json()).state;
+    assert.ok(Date.parse(maintenance.downtimes[0].end) > Date.parse(downtime.start));
+    assert.equal(maintenance.history[0].hours, 12 + 33 / 60);
+    await db.saveOrder({ ...savedOrder, calculation: orderCalculation, actuals });
+    await db.saveSettings({ ...await db.getSettings(), maintenance: [] }, true);
+    assert.deepEqual((await db.getSettings()).maintenance, [maintenance]);
     const original = Buffer.from("original-source-archive");
     await originalArchives.save(id, original);
     await orderGcodeFiles.save(orderId, gcode);
     saveFilamentConnection("spoolman", { url: "http://localhost:7912", apiKey: "restore-secret" });
 
+    const supplier = { id: crypto.randomUUID(), name: "Backup supplier", contact: "Warehouse" };
+    const purchasing = { revision: 1, suppliers: [supplier], orders: [{
+      id: crypto.randomUUID(), supplier, currency: "EUR", reference: "PO1", createdAt: new Date().toISOString(),
+      lines: [{ name: "PLA", accessoryId: null, units: 1, quantity: 1000, price: 15 }],
+      receipts: [{ at: new Date().toISOString(), quantities: [500] }], cancelledAt: null,
+    }] };
+    assert.equal(await db.applyAccessoryStockMovements([], purchasing), "applied");
     const backup = await createBackup("a sufficiently long backup passphrase");
+    assert.equal(await db.applyAccessoryStockMovements([], { revision: 2, suppliers: [], orders: [] }), "applied");
     await assert.rejects(restoreBackup(backup, "wrong passphrase"), BackupError);
 
     const changedSettings = await db.getSettings();
+    await db.updateSettings((current) => ({ ...current, maintenance: [] }));
     await db.saveSettings({ ...changedSettings, general: { ...changedSettings.general, companyName: "Changed" } });
     await db.deleteOrder(orderId);
     await orderGcodeFiles.remove(orderId);
@@ -149,7 +192,9 @@ test("encrypted full backups restore application records, auth and local files",
     saveFilamentConnection("spoolman", { url: "", apiKey: "" });
 
     await restoreBackup(backup, "a sufficiently long backup passphrase");
+    assert.deepEqual(await db.getPurchasing(), purchasing);
     assert.equal((await db.getSettings()).general.companyName, "Backup studio");
+    assert.deepEqual((await db.getSettings()).maintenance, [maintenance]);
     assert.equal((await db.getSettings()).labelTemplates[0].name, "Backup label");
     assert.equal((await db.getSettings()).accessoryMaterials[0].numericId, 87);
     assert.equal((await db.getSettings()).nextAccessoryNumber, 120);
@@ -168,6 +213,8 @@ test("encrypted full backups restore application records, auth and local files",
     assert.equal((await db.listOrders())[0].trackingNumber, "BACKUP123");
     assert.equal((await db.listOrders())[0].gcodeAttachment.fileName, "backup.gcode");
     assert.deepEqual((await db.listOrders())[0].calculation, orderCalculation);
+    assert.deepEqual((await db.listOrders())[0].actuals, actuals);
+    assert.equal((await db.listOrders())[0].plannedStart, "2026-11-29T14:00:00.000Z");
     assert.deepEqual(await db.listMaterialBookings(id), [materialBooking]);
     assert.deepEqual(await orderGcodeFiles.read(orderId), gcode);
     assert.deepEqual(await originalArchives.read(id), original);

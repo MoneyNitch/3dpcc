@@ -15,6 +15,13 @@ test("navigation respects feature switches and permissions in both layouts", () 
   assert.deepEqual(getNavigation(features, true, user, true).map((link) => link.href), ["/"]);
   const full = getNavigation(features, false, null, true).map((link) => link.href);
   assert.ok(full.includes("/orders") && full.includes("/settings") && full.includes("/api/v1/docs"));
+  assert.ok(full.includes("/maintenance"));
+  assert.ok(full.includes("/shopping"));
+  assert.ok(full.includes("/calendar"));
+  assert.ok(!getNavigation({ ...features, orders: false }, false, null, true).some((link) => link.href === "/calendar"));
+  assert.ok(!getNavigation({ ...features, orders: false }, false, null, true).some((link) => link.href === "/shopping"));
+  assert.ok(!getNavigation(features, true, { ...user, permissions: ["documents.read", "settings.read"] }, true)
+    .some((link) => link.href === "/shopping"));
   assert.ok(!full.includes("/products"));
   assert.deepEqual(getNavigation(features, true, { ...user, mustChangePassword: true }, true), []);
   assert.ok(!getNavigation(features, false, null, false).some((link) => link.href === "/api/v1/docs"));

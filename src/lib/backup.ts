@@ -11,11 +11,11 @@ import path from "node:path";
 import { z } from "zod";
 import packageJson from "../../package.json";
 import { exportAuthDatabase, restoreAuthDatabase, verifyAuthDatabase } from "./auth/store";
-import { defaultCostInputs } from "./costCalculator";
+import { defaultCostInputs, validProfitRate } from "./costCalculator";
 import { getApplicationDataSnapshot, replaceApplicationData } from "./db";
 import {
   accessoryStockMovementSchema,
-  costInputsSchema,
+  costInputsPatchSchema,
   printSchema,
   settingsSchema,
 } from "./api/schemas";
@@ -24,8 +24,9 @@ import { orderInputSchema } from "./orders";
 import { getPreviewQueue } from "./previewQueue";
 import { normalizeFilamentServiceUrl, type FilamentConnection } from "./externalFilaments";
 import type { ApplicationDataSnapshot } from "./db/shared";
+import { purchasingSchema, readPurchasing } from "./purchasing";
 import type { MaterialBooking, PrintOrder } from "./types";
-import { orderCalculationSnapshotSchema } from "./orderCalculation";
+import { orderActualsSchema, orderCalculationSnapshotSchema } from "./orderCalculation";
 import { materialBookingSchema } from "./externalFilaments";
 import { customerSchema } from "./customers";
 
@@ -117,6 +118,7 @@ export async function createBackup(passphrase: string): Promise<Buffer> {
   }), "utf8"));
   zip.addFile("application.json", Buffer.from(JSON.stringify({
     settings: snapshot.settings,
+    purchasing: snapshot.purchasing,
     prints: snapshot.prints.map((entry) => ({
       print: entry.print,
       costInputs: entry.costInputs,
@@ -217,6 +219,8 @@ function parseBackupData(zip: AdmZip): BackupData {
   }
   const object = raw as Record<string, unknown>;
   const settings = settingsSchema.safeParse(object.settings);
+  const purchasing = purchasingSchema.safeParse(object.purchasing === undefined ? readPurchasing() : object.purchasing);
+  if (!purchasing.success) throw new BackupError("Backup enthält ungültige Einkaufsdaten.");
   if (!settings.success || !Array.isArray(object.prints) || !Array.isArray(object.orders)) {
     throw new BackupError("Backup enthält ungültige Anwendungsdaten.");
   }
@@ -230,10 +234,12 @@ function parseBackupData(zip: AdmZip): BackupData {
     const print = printSchema.safeParse(entry.print);
     const costInputs = entry.costInputs === null
       ? { success: true as const, data: null }
-      : costInputsSchema.partial().safeParse(entry.costInputs);
+      : costInputsPatchSchema.safeParse(entry.costInputs);
     if (!print.success || !costInputs.success || !Array.isArray(entry.models)) {
       throw new BackupError("Backup enthält ungültige Druckdaten.");
     }
+    const inputs = costInputs.data === null ? null : { ...defaultCostInputs(settings.data), ...costInputs.data };
+    if (inputs && !validProfitRate(inputs)) throw new BackupError("Ungültige Gewinnmarge im Backup.");
     const models: ApplicationDataSnapshot["prints"][number]["models"] = [];
     for (const modelValue of entry.models) {
       if (!modelValue || typeof modelValue !== "object" || Array.isArray(modelValue)) {
@@ -252,9 +258,7 @@ function parseBackupData(zip: AdmZip): BackupData {
     }
     prints.push({
       print: print.data,
-      costInputs: costInputs.data === null
-        ? null
-        : { ...defaultCostInputs(settings.data), ...costInputs.data },
+      costInputs: inputs,
       models,
     });
   }
@@ -263,7 +267,9 @@ function parseBackupData(zip: AdmZip): BackupData {
     customerSnapshot: customerSchema.optional(),
     id: z.uuid(),
     queuePosition: z.number().int().nonnegative().optional(),
+    plannedStart: z.iso.datetime().nullable().optional(),
     calculation: orderCalculationSnapshotSchema.optional(),
+    actuals: orderActualsSchema.optional(),
     gcodeAttachment: z.strictObject({
       fileName: z.string().min(1).max(255),
       size: z.number().int().positive().max(50 * 1024 * 1024),
@@ -367,7 +373,7 @@ function parseBackupData(zip: AdmZip): BackupData {
     throw new BackupError("Backup enthält einen Auftrag mit unbekanntem Kunden.");
   }
   return {
-    snapshot: { settings: settings.data, prints, orders, materialBookings, accessoryStockMovements, customers: customers.data },
+    snapshot: { settings: settings.data, purchasing: purchasing.data, prints, orders, materialBookings, accessoryStockMovements, customers: customers.data },
     authDatabase: authEntry.getData(),
     filamentConnections: restoredConnections,
     localFiles,

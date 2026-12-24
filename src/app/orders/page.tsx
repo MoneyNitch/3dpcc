@@ -5,6 +5,7 @@ import { getSettings, listCustomers, listOrders, listPrints } from "@/lib/db";
 import { translate } from "@/lib/i18n";
 import { requireFeatureEnabled, requireSetupComplete } from "@/lib/setupGuard";
 import { localDateKey } from "@/lib/orderFilters";
+import { queueDurations } from "@/lib/queueDurations";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export default async function OrdersPage({ searchParams }: {
   requireFeatureEnabled(settings, "orders");
   requireSetupComplete(settings);
   const [orders, prints, customers] = await Promise.all([listOrders(), listPrints(), listCustomers()]);
+  const durations = await queueDurations(prints);
   const lang = settings.general.language;
   const { edit } = await searchParams;
   const t = (key: string) => translate(lang, key, undefined, settings.customLanguagePacks);
@@ -34,9 +36,7 @@ export default async function OrdersPage({ searchParams }: {
         prints={prints.map((print) => ({
           id: print.id,
           name: print.displayName ?? print.fileName,
-          durationSeconds: (print.plates ?? [print.plate]).reduce(
-            (total, plate) => total + plate.totalPrintTimeSeconds, 0,
-          ),
+          durationSeconds: durations.get(print.id) ?? null,
         }))}
         printers={settings.printers.map(({ id, name }) => ({ id, name }))}
         canEdit={hasPermission(user, "documents.write", authEnabled())}

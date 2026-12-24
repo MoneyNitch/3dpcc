@@ -10,6 +10,7 @@ import { AppIcon } from "./AppIcon";
 import { LayoutSwitcher } from "./AppShell";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserMenu } from "./UserMenu";
+import { NotificationBell } from "./NotificationBell";
 
 type SidebarProps = {
   links: NavigationItem[];
@@ -49,6 +50,7 @@ function SidebarContent({ links, theme, username, onNavigate, mobile = false }: 
         <Link href="/" onClick={onNavigate} className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
           <span aria-hidden="true" className="h-5 w-1 rounded-sm bg-orange-500" />3D-PCC
         </Link>
+        {!mobile && <NotificationBell links={links} mobile={false} />}
         {mobile && <button type="button" onClick={onNavigate} aria-label={t("layout.closeNavigation")}
           className="flex h-9 w-9 items-center justify-center rounded-lg text-xl text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">×</button>}
       </div>
@@ -103,6 +105,7 @@ export function Sidebar(props: SidebarProps) {
     </aside>
     <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 lg:hidden">
       <Link href="/" className="flex items-center gap-2 font-semibold"><span aria-hidden="true" className="h-4 w-1 rounded-sm bg-orange-500" />3D-PCC</Link>
+      <div className="ml-auto mr-2"><NotificationBell links={props.links} mobile /></div>
       <button type="button" aria-label={t("layout.openNavigation")} aria-haspopup="dialog" aria-expanded={open}
         onClick={() => setOpen(true)}
         className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">

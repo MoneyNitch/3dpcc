@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculateAllPlatesCost, calculateCost, defaultCostInputs, findFilamentPrice } from "./costCalculator";
+import { calculateAllPlatesCost, calculateCost, defaultCostInputs, findFilamentPrice, netLoss, resolveFilamentPrice } from "./costCalculator";
+import { costInputsSchema } from "./api/schemas";
 import { defaultSettings } from "./db/shared";
 import type { ExternalSpool } from "./externalFilaments";
 import type { ParsedPlate } from "./types";
@@ -16,6 +17,41 @@ const spool: ExternalSpool = {
   provider: "spoolman", id: 5, name: "Selected spool", material: "PLA",
   color: "#CCCCCC", pricePerKg: 30, remainingGrams: 500,
 };
+
+test("price source follows the actual price, including zero and both fallback paths", () => {
+  const inputs = defaultCostInputs(defaultSettings);
+  const material = { ...defaultSettings.materials[0], type: "PLA", color: filament.color, pricePerKg: 17 };
+  const settings = { ...defaultSettings, materials: [material] };
+  assert.deepEqual(resolveFilamentPrice(filament, settings, inputs), { price: 17, source: "exact" });
+  assert.equal(resolveFilamentPrice({ ...filament, color: "#000000" }, settings, inputs).source, "type");
+  assert.equal(resolveFilamentPrice({ ...filament, type: "ABS" }, settings, inputs).source, "first");
+  assert.deepEqual(resolveFilamentPrice(filament, { ...settings, materials: [] }, inputs), { price: 20, source: "default" });
+  inputs.externalSpools["1"] = spool;
+  assert.equal(resolveFilamentPrice(filament, settings, inputs).source, "spoolman");
+  inputs.materialPriceOverrides["1"] = 0;
+  assert.deepEqual(resolveFilamentPrice(filament, settings, inputs), { price: 0, source: "manual" });
+});
+
+test("legacy markup, selling-price margin and discounted loss use different bases", () => {
+  const inputs = defaultCostInputs(defaultSettings);
+  delete inputs.profitMode;
+  inputs.marginPercent = 25;
+  inputs.vatPercent = 19;
+  const legacy = calculateCost(plate, defaultSettings, inputs);
+  assert.equal(legacy.marginAmount, legacy.subtotal / 4);
+  inputs.profitMode = "margin";
+  const result = calculateAllPlatesCost([plate, plate], defaultSettings, inputs);
+  assert.ok(Math.abs(result.marginAmount / result.priceBeforeVat - 0.25) < 1e-10);
+  assert.equal(netLoss(result), 0);
+  inputs.targetPricePerUnit = legacy.subtotal * 1.19;
+  inputs.quantityDiscountThreshold = 1;
+  inputs.quantityDiscountPercent = 10;
+  const discounted = calculateCost(plate, defaultSettings, inputs);
+  assert.ok(discounted.totalPrice > discounted.subtotal);
+  assert.ok(Math.abs(netLoss(discounted) - legacy.subtotal * 0.1) < 1e-10);
+  assert.equal(costInputsSchema.safeParse(inputs).success, true);
+  assert.equal(costInputsSchema.safeParse({ ...inputs, marginPercent: 100 }).success, false);
+});
 
 test("saved external spool snapshots determine material costs without a live connection", () => {
   const inputs = defaultCostInputs(defaultSettings);

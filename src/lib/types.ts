@@ -2,7 +2,7 @@
 
 import type { Currency } from "./currency";
 import type { ExternalSpool } from "./externalFilaments";
-import type { OrderCalculationSnapshot } from "./orderCalculation";
+import type { OrderActuals, OrderCalculationSnapshot } from "./orderCalculation";
 
 export type PartCategory = "model" | "support" | "tower" | "other";
 
@@ -128,8 +128,10 @@ export interface PrintOrder {
   priority?: OrderPriority;
   printerId?: string | null;
   queuePosition?: number;
+  plannedStart?: string | null;
   gcodeAttachment?: { fileName: string; size: number };
   calculation?: OrderCalculationSnapshot;
+  actuals?: OrderActuals;
   dueDate: string | null;
   notes: string;
   items: { printId: string; quantity: number }[];
@@ -172,6 +174,7 @@ export interface AccessoryMaterial {
   pricePerPack: number;
   unitsPerPack: number;
   stockQuantity: number;
+  minimumStock?: number;
 }
 
 export interface AccessoryStockMovement {
@@ -267,6 +270,7 @@ export interface AppSettings {
   invoiceTemplates: InvoiceTemplate[];
   quoteTemplates: InvoiceTemplate[];
   printers: PrinterProfile[];
+  maintenance: import("./maintenance").Maintenance[];
   defaultPrinterId: string;
   costs: CostSettings;
   general: GeneralSettings;
@@ -370,6 +374,7 @@ export interface CostResult {
 }
 
 export interface PrintCostInputs {
+  profitMode?: "markup" | "margin";
   laborMinutes: number;
   packagingCost: number;
   marginPercent: number;

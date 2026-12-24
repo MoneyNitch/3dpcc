@@ -23,21 +23,29 @@ export function findPrinter(settings: AppSettings, printerId: string | null): Pr
   );
 }
 
-export function findMaterialPriceForFilament(
+export function resolveFilamentPrice(
   filament: FilamentUsage,
-  settings: AppSettings
-): number {
+  settings: AppSettings,
+  inputs: PrintCostInputs
+) {
+  const manual = inputs.materialPriceOverrides[filament.filamentId];
+  if (manual != null) return { price: manual, source: "manual" } as const;
+  const spool = inputs.externalSpools?.[filament.filamentId];
+  if (spool?.pricePerKg != null) return { price: spool.pricePerKg, source: spool.provider } as const;
   const byColorAndType = settings.materials.find(
     (m) =>
       m.color.toLowerCase() === filament.color.toLowerCase() &&
       m.type.toLowerCase() === filament.type.toLowerCase()
   );
-  if (byColorAndType) return byColorAndType.pricePerKg;
+  if (byColorAndType) return { price: byColorAndType.pricePerKg, source: "exact" } as const;
   const byType = settings.materials.find(
     (m) => m.type.toLowerCase() === filament.type.toLowerCase()
   );
-  if (byType) return byType.pricePerKg;
-  return settings.materials[0]?.pricePerKg ?? 20;
+  if (byType) return { price: byType.pricePerKg, source: "type" } as const;
+  const fallback = settings.materials[0];
+  return fallback
+    ? { price: fallback.pricePerKg, source: "first" } as const
+    : { price: 20, source: "default" } as const;
 }
 
 export function defaultCostInputs(settings: AppSettings): PrintCostInputs {
@@ -45,6 +53,7 @@ export function defaultCostInputs(settings: AppSettings): PrintCostInputs {
     laborMinutes: settings.costs.defaultLaborMinutes,
     packagingCost: settings.costs.packagingCost,
     marginPercent: settings.costs.marginPercent,
+    profitMode: "markup",
     vatPercent: settings.costs.vatPercent,
     quantityDiscountThreshold: 5,
     quantityDiscountPercent: 5,
@@ -63,9 +72,23 @@ export function findFilamentPrice(
   settings: AppSettings,
   inputs: PrintCostInputs
 ): number {
-  return inputs.materialPriceOverrides[filament.filamentId] ??
-    inputs.externalSpools?.[filament.filamentId]?.pricePerKg ??
-    findMaterialPriceForFilament(filament, settings);
+  return resolveFilamentPrice(filament, settings, inputs).price;
+}
+
+type ProfitInputs = Pick<PrintCostInputs, "marginPercent" | "profitMode">;
+
+export function validProfitRate({ profitMode, marginPercent }: ProfitInputs) {
+  return profitMode !== "margin" || (marginPercent >= 0 && marginPercent < 100);
+}
+
+export function profitAmount(cost: number, inputs: ProfitInputs) {
+  if (!validProfitRate(inputs)) throw new RangeError("Profit margin must be in [0, 100).");
+  const rate = inputs.marginPercent;
+  return inputs.profitMode === "margin" ? cost * rate / (100 - rate) : cost * (rate / 100);
+}
+
+export function netLoss(result: Pick<CostResult, "marginAmount" | "quantityDiscountAmount">) {
+  return Math.max(0, result.quantityDiscountAmount - result.marginAmount);
 }
 
 export function calculateCost(
@@ -188,7 +211,7 @@ function finalizeCost(
   const scaledMachineCost = machineCost * (inputs.quantity || 1);
   const scaledLaborCost = laborCost * (inputs.quantity || 1);
   const scaledPackagingCost = packagingCost * (inputs.quantity || 1);
-  const marginAmount = subtotal * (inputs.marginPercent / 100);
+  const marginAmount = profitAmount(subtotal, inputs);
   const discountThreshold = inputs.quantityDiscountThreshold ?? 5;
   const configuredDiscountPercent = inputs.quantityDiscountPercent ?? 5;
   const quantityDiscountPercent = inputs.quantity >= discountThreshold

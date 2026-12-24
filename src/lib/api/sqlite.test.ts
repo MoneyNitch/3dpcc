@@ -213,8 +213,23 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     assert.equal((await saveOrderCalculation({ expectedUpdatedAt: "2000-01-01T00:00:00.000Z" })).status, 409);
     assert.equal((await saveOrderCalculation({ currency: "USD" })).status, 409);
     assert.equal((await saveOrderCalculation({ itemCosts: [itemCosts[0], itemCosts[0]] })).status, 400);
+    const actuals = { materialTotal: 12, extraCostsTotal: 0, machineCost: 3, energyCost: 1,
+      laborCost: 0, packagingCost: 2, shippingCost: 8,
+      failures: [{ reason: "Jam", minutes: 20, grams: 5.5, cost: 1.3 }] };
+    async function saveActuals(expectedUpdatedAt) {
+      return updateOrderStatus(new Request("http://localhost/api/orders/" + order.id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actuals, expectedUpdatedAt }),
+      }), { params: Promise.resolve({ id: order.id }) });
+    }
+    assert.equal((await saveActuals((await reopened.listOrders())[0].updatedAt)).status, 409);
     assert.equal((await saveOrderCalculation()).status, 200);
     let frozenSnapshot = (await reopened.listOrders())[0].calculation;
+    const beforeActuals = (await reopened.listOrders())[0].updatedAt;
+    assert.equal((await saveActuals(beforeActuals)).status, 200);
+    assert.equal((await saveActuals(beforeActuals)).status, 409);
+    assert.deepEqual((await reopened.listOrders())[0].actuals, actuals);
+    assert.deepEqual((await reopened.listOrders())[0].calculation, frozenSnapshot);
     assert.equal(frozenSnapshot.inputs.shippingCost, 8);
     assert.equal(frozenSnapshot.items[0].materialCost, itemCosts[0].materialCost);
     const originalSettings = await reopened.getSettings();
@@ -258,6 +273,8 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     assert.equal(updatedOrder.status, 200);
     assert.equal((await reopened.listOrders())[0].status, "in_progress");
     assert.deepEqual((await reopened.listOrders())[0].calculation, refreshedSnapshot);
+    assert.deepEqual((await reopened.listOrders())[0].actuals, actuals);
+    assert.equal((await saveActuals((await reopened.listOrders())[0].updatedAt)).status, 409);
     const outdatedRead = await calculateOrder(new Request("http://localhost"), { params: Promise.resolve({ id: order.id }) });
     assert.equal((await outdatedRead.json()).outdated, true);
     assert.equal((await saveOrderCalculation()).status, 409);
@@ -292,6 +309,23 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
       body: JSON.stringify({ status: "invalid" }),
     }), { params: Promise.resolve({ id: order.id }) });
     assert.equal(invalidStatus.status, 400);
+    const schedule = (plannedStart, expectedUpdatedAt, printerId = assignedPrinterId) => updateOrderStatus(
+      new Request("http://localhost/api/orders/" + secondOrder.id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({plannedStart, expectedUpdatedAt, printerId}),
+      }), { params: Promise.resolve({ id: secondOrder.id }) });
+    const scheduledOrder = async () => (await reopened.listOrders()).find((item) => item.id === secondOrder.id);
+    const revision = (await scheduledOrder()).updatedAt;
+    const start = "2026-11-26T12:00:00.000Z";
+    assert.equal((await schedule("bad", revision)).status, 400);
+    assert.equal((await schedule(start, revision, "missing")).status, 400);
+    assert.equal((await schedule(start, revision)).status, 200);
+    assert.equal((await scheduledOrder()).plannedStart, start);
+    assert.equal((await scheduledOrder()).queuePosition, 0);
+    assert.equal((await schedule(null, revision)).status, 409);
+    assert.equal((await schedule(null, (await scheduledOrder()).updatedAt, null)).status, 200);
+    assert.equal((await scheduledOrder()).plannedStart, null);
+    assert.equal((await scheduledOrder()).queuePosition, undefined);
     assert.equal((await deleteOrder(new Request("http://localhost", { method: "DELETE" }), {
       params: Promise.resolve({ id: order.id }),
     })).status, 200);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AccessoryStockMovement, AppSettings, Customer, InvoiceElement, InvoiceElementType, InvoiceTemplate, MaterialBooking, ParsedPrint, PrintCostInputs, PrintOrder } from "../types";
 import { randomUUID } from "../clientId";
 import { isCurrencyCode } from "../currency";
+import type { Purchasing } from "../purchasing";
 
 /** Storage backend contract implemented by each supported database driver. */
 export interface DataStore {
@@ -30,7 +31,8 @@ export interface DataStore {
   createMaterialBooking(booking: MaterialBooking, activeKey: string | null): Promise<boolean>;
   saveMaterialBooking(booking: MaterialBooking, activeKey: string | null): Promise<void>;
   listAccessoryStockMovements(): Promise<AccessoryStockMovement[]>;
-  applyAccessoryStockMovements(movements: AccessoryStockMovement[]): Promise<"applied" | "duplicate" | "insufficient" | "limit" | "not_found">;
+  getPurchasing(): Promise<Purchasing>;
+  applyAccessoryStockMovements(movements: AccessoryStockMovement[], purchase?: Purchasing): Promise<"applied" | "duplicate" | "insufficient" | "limit" | "not_found">;
   importAccessoryStockMovements(movements: AccessoryStockMovement[]): Promise<void>;
   replaceApplicationData(data: ApplicationDataSnapshot): Promise<void>;
 }
@@ -47,6 +49,7 @@ export function isPrintLinkedToOrderError(error: unknown): error is PrintLinkedT
 }
 
 export interface ApplicationDataSnapshot {
+  purchasing: Purchasing;
   customers?: Customer[];
   settings: AppSettings;
   prints: {
@@ -65,6 +68,7 @@ export function preserveAccessoryStock(settings: AppSettings, current: AppSettin
   return assignAccessoryNumbers({
     ...settings,
     productTypes: current.productTypes,
+    maintenance: current.maintenance,
     nextAccessoryNumber: Math.max(settings.nextAccessoryNumber ?? 1, current.nextAccessoryNumber),
     accessoryMaterials: settings.accessoryMaterials.map((item) => ({
       ...item,
@@ -121,6 +125,7 @@ export function recordOrderDeliveryDate(order: PrintOrder, existing?: PrintOrder
 }
 
 export const defaultSettings: AppSettings = {
+  maintenance: [],
   nextAccessoryNumber: 1,
   features: {
     customers: true,
@@ -227,6 +232,7 @@ export function migrateSettings(raw: unknown): AppSettings {
     },
   };
   if (!result.labelTemplates) result = { ...result, labelTemplates: [] };
+  if (!result.maintenance) result = { ...result, maintenance: [] };
   if (!result.productTypes) result = { ...result, productTypes: [] };
   else {
     result = {
@@ -291,6 +297,7 @@ export function migrateSettings(raw: unknown): AppSettings {
     accessoryMaterials: result.accessoryMaterials.map((item) => ({
       ...item,
       stockQuantity: Number.isInteger(item.stockQuantity) && item.stockQuantity >= 0 ? item.stockQuantity : 0,
+      minimumStock: item.minimumStock ?? 0,
     })),
   };
   result = assignAccessoryNumbers(result);

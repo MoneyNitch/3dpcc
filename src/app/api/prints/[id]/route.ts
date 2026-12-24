@@ -15,6 +15,7 @@ import { manualBreakdown, parseManualCategories, parseManualFilaments } from "@/
 import { getPreviewQueue } from "@/lib/previewQueue";
 import { z } from "zod";
 import { externalSpoolSchema } from "@/lib/externalFilaments";
+import { profitInputsSchema } from "@/lib/api/schemas";
 import { authorize } from "@/lib/auth/server";
 
 export async function GET(
@@ -135,6 +136,11 @@ export async function PUT(
   if (body.externalSpools !== undefined &&
     !z.record(z.string(), externalSpoolSchema).safeParse(body.externalSpools).success) {
     return NextResponse.json({ error: "Ungültige externe Spulenauswahl." }, { status: 400 });
+  }
+  if (body.profitMode !== undefined && !profitInputsSchema.safeParse({
+    profitMode: body.profitMode, marginPercent: body.marginPercent,
+  }).success) {
+    return NextResponse.json({ error: "Ungültige Kalkulation." }, { status: 400 });
   }
   await savePrintCostInputs(id, body);
   return NextResponse.json({ ok: true });

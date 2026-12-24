@@ -11,10 +11,16 @@ import { authEnabled, authErrorResponse, checkOrigin, setSessionCookie } from ".
 import { defaultPasswordPolicy, passwordCharacterRules } from "./passwordPolicy";
 
 const password = "a-long-test-password";
+type Store = ReturnType<typeof createAuthStore>;
+async function signIn(store: Store, ...args: Parameters<Store["login"]>) {
+  const result = await store.login(...args);
+  if (result.status !== "authenticated") throw new Error("Unexpected second-factor challenge.");
+  return result;
+}
 async function fixture() {
   const store = createAuthStore(":memory:");
   await store.initialize();
-  const initial = await store.login("admin", "admin");
+  const initial = await signIn(store, "admin", "admin");
   const token = await store.changeCredentials(initial.user.id, "owner", "admin", password);
   const owner = store.session(token)!;
   return { store, owner, token, initial };
@@ -30,7 +36,7 @@ test("password policy is persistent, superadmin-only and preserves existing logi
   try {
     await store.initialize();
     assert.deepEqual(store.passwordPolicy(), defaultPasswordPolicy);
-    const initial = await store.login("admin", "admin");
+    const initial = await signIn(store, "admin", "admin");
     const token = await store.changeCredentials(initial.user.id, "owner", "admin", password);
     const owner = store.session(token)!;
     const key = store.createApiKey(owner.id, owner.id, "existing");
@@ -52,13 +58,13 @@ test("password policy is persistent, superadmin-only and preserves existing logi
     assert.equal(store.session(token)?.id, owner.id);
     assert.equal(store.session(shortToken)?.id, short.id);
     assert.equal(store.apiIdentity(key)?.id, owner.id);
-    assert.equal((await store.login("owner", password)).user.mustChangePassword, false);
-    assert.equal((await store.login("short", "abcd")).user.mustChangePassword, false);
+    assert.equal((await signIn(store, "owner", password)).user.mustChangePassword, false);
+    assert.equal((await signIn(store, "short", "abcd")).user.mustChangePassword, false);
     await assert.rejects(store.saveUser(owner.id, undefined, { username: "invalid", roleId: "viewer", active: true, password: "abcd" }), errorCode("passwordUppercase"));
     await assert.rejects(store.saveUser(owner.id, short.id, { username: "short", roleId: "viewer", active: true, password: "Abcd" }), errorCode("passwordNumber"));
     await assert.rejects(store.changeCredentials(short.id, "short", "abcd", "Abc1"), errorCode("passwordSpecial"));
     await store.saveUser(owner.id, short.id, { username: "short", roleId: "viewer", active: true });
-    assert.equal((await store.login("short", "abcd")).user.mustChangePassword, false);
+    assert.equal((await signIn(store, "short", "abcd")).user.mustChangePassword, false);
     await store.saveUser(owner.id, short.id, { username: "short", roleId: "viewer", active: true, password: "Aa1!" });
     assert.equal(store.session(shortToken), null);
     const changed = await store.changeCredentials(short.id, "short", "Aa1!", "Bb2?");
@@ -84,7 +90,7 @@ test("password changes recheck rules when the policy changes during hashing", as
     store.savePasswordPolicy(owner.id, strict);
     await assert.rejects(changing, errorCode("passwordUppercase"));
     assert.equal(store.session(token)?.id, owner.id);
-    assert.equal((await store.login("owner", password)).user.id, owner.id);
+    assert.equal((await signIn(store, "owner", password)).user.id, owner.id);
   } finally { store.close(); }
 });
 
@@ -110,8 +116,8 @@ test("passwords use salted hashes and reject incorrect values", async () => {
 test("remembered sessions last 30 days while regular sessions expire after 12 hours", async () => {
   const { store, owner } = await fixture();
   try {
-    const regular = await store.login(owner.username, password);
-    const remembered = await store.login(owner.username, password, Date.now(), true);
+    const regular = await signIn(store, owner.username, password);
+    const remembered = await signIn(store, owner.username, password, Date.now(), true);
     const now = Date.now();
     assert.equal(store.session(regular.token, now + (sessionSeconds + 1) * 1000), null);
     assert.equal(store.session(remembered.token, now + (sessionSeconds + 1) * 1000)?.id, owner.id);
@@ -127,7 +133,7 @@ test("bootstrap is atomic, persistent and requires both credentials to change", 
   try {
     await Promise.all([first.initialize(), second.initialize()]);
     assert.equal(first.overview().users.length, 1);
-    const login = await first.login("admin", "admin");
+    const login = await signIn(first, "admin", "admin");
     assert.equal(login.user.roleId, "superadmin");
     assert.equal(login.user.mustChangePassword, true);
     assert.equal(login.user.mustChangeUsername, true);
@@ -137,12 +143,12 @@ test("bootstrap is atomic, persistent and requires both credentials to change", 
     assert.equal(first.session(login.token), null);
     assert.equal(second.session(token)?.mustChangePassword, false);
     assert.equal(second.session(token)?.username, "owner");
-    const relogin = await second.login("owner", password);
+    const relogin = await signIn(second, "owner", password);
     await assert.rejects(second.changeCredentials(relogin.user.id, "owner", password, password), errorCode("passwordUnchanged"));
     assert.equal(second.session(`${token}tampered`), null);
     assert.equal(second.session(token, Date.now() + 13 * 3600_000), null);
     await assert.rejects(first.login("admin", "admin"), errorCode("invalidLogin"));
-    assert.equal((await second.login("owner", password)).user.username, "owner");
+    assert.equal((await signIn(second, "owner", password)).user.username, "owner");
     assert.ok(!JSON.stringify(second.overview()).includes(password));
     first.logout(token);
     assert.equal(second.session(token), null);
@@ -155,7 +161,7 @@ test("users, custom roles and last-superadmin invariants are enforced", async ()
     await assert.rejects(store.saveUser(owner.id, undefined, { username: "viewer", roleId: "missing", active: true, password }), errorCode("roleMissing"));
     await store.saveUser(owner.id, undefined, { username: "reader", roleId: "viewer", active: true, password });
     const reader = store.overview().users.find((user) => user.username === "reader")!;
-    const login = await store.login("reader", password);
+    const login = await signIn(store, "reader", password);
     assert.equal(login.user.mustChangePassword, true);
     assert.throws(() => store.createApiKey(owner.id, reader.id, "premature"), errorCode("apiUserNotReady"));
     const readerToken = await store.changeCredentials(reader.id, "reader", password, password + "-new");
@@ -171,7 +177,7 @@ test("users, custom roles and last-superadmin invariants are enforced", async ()
     await store.saveUser(owner.id, reader.id, { username: "reader", roleId: custom.id, active: true });
     assert.equal(store.session(readerToken), null);
     assert.throws(() => store.deleteRole(owner.id, custom.id), errorCode("roleInUse"));
-    const customToken = (await store.login("reader", password + "-new")).token;
+    const customToken = (await signIn(store, "reader", password + "-new")).token;
     const apiKey = store.createApiKey(owner.id, reader.id, "test");
     assert.equal(store.apiIdentity(apiKey)?.roleId, custom.id);
     store.saveRole(owner.id, custom.id, { name: "Custom printer", permissions: ["prints.read", "api.use"] });
@@ -213,7 +219,7 @@ test("API keys are scoped to active users, docs sessions cannot log into the app
     await store.saveUser(owner.id, reader.id, { username: "reader", roleId: "viewer", active: false });
     assert.equal(store.apiIdentity(readerKey), null);
     assert.equal(store.session(readerToken), null);
-    await assert.rejects(store.login("reader", password + "-reader"), errorCode("invalidLogin"));
+    await assert.rejects(signIn(store, "reader", password + "-reader"), errorCode("invalidLogin"));
   } finally { store.close(); }
 });
 
@@ -260,9 +266,9 @@ test("login throttling expires after its configured window", async () => {
   const { store } = await fixture();
   try {
     const now = Date.now();
-    for (let index = 0; index < 10; index++) await assert.rejects(store.login("missing", "incorrect", now), errorCode("invalidLogin"));
-    await assert.rejects(store.login("missing", "incorrect", now), errorCode("rateLimited"));
-    await assert.rejects(store.login("missing", "incorrect", now + 901_000), errorCode("invalidLogin"));
+    for (let index = 0; index < 10; index++) await assert.rejects(signIn(store, "missing", "incorrect", now), errorCode("invalidLogin"));
+    await assert.rejects(signIn(store, "missing", "incorrect", now), errorCode("rateLimited"));
+    await assert.rejects(signIn(store, "missing", "incorrect", now + 901_000), errorCode("invalidLogin"));
   } finally { store.close(); }
 });
 
@@ -276,7 +282,7 @@ test("password reset forces another change and invalidates tokens", async () => 
     await store.saveUser(owner.id, reader.id, { username: "reader", roleId: "viewer", active: true, password: password + "-reset" });
     assert.equal(store.session(token), null);
     assert.equal(store.apiIdentity(key), null);
-    const login = await store.login("reader", password + "-reset");
+    const login = await signIn(store, "reader", password + "-reset");
     assert.equal(login.user.mustChangePassword, true);
     assert.throws(() => store.createApiKey(owner.id, reader.id, "reader"), errorCode("apiUserNotReady"));
   } finally { store.close(); }

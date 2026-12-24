@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { getIntlLocale } from "@/lib/i18n";
 import { useLocale } from "@/lib/locale";
+import { refreshNotifications } from "@/lib/notificationEvents";
+import { netLoss } from "@/lib/costCalculator";
+import { ProfitFields } from "./ProfitFields";
 import {
-  calculateOrderSnapshot, orderCalculationMatchesItems,
-  type OrderCalculationInputs, type OrderCalculationSnapshot,
+  calculateOrderSnapshot, orderCalculationMatchesItems, compareOrderCosts, plannedCosts,
+  type OrderActuals, type OrderCalculationSnapshot,
 } from "@/lib/orderCalculation";
 import type { DocumentNumberingSettings, InvoiceTemplate, OrderPriority, OrderStatus, PrintOrder, ProductType } from "@/lib/types";
 import { OrderInvoiceExport } from "./OrderInvoiceExport";
@@ -15,21 +18,20 @@ import type { OrderQuickUpdate } from "@/lib/orders";
 
 const statuses: OrderStatus[] = ["open", "in_progress", "ready", "completed", "cancelled"];
 const priorities: OrderPriority[] = ["low", "normal", "high"];
-const inputFields: { key: keyof OrderCalculationInputs; label: string; max: number }[] = [
+const inputFields = [
   { key: "laborMinutes", label: "cost.laborMinutes", max: 1_000_000_000 },
   { key: "packagingCost", label: "cost.packaging", max: 1_000_000_000 },
   { key: "shippingCost", label: "orders.shipping", max: 1_000_000_000 },
-  { key: "marginPercent", label: "orders.marginPercent", max: 100 },
   { key: "discountPercent", label: "orders.discountPercent", max: 100 },
   { key: "vatPercent", label: "orders.taxPercent", max: 100 },
-];
+] as const;
 const itemFields = [
   { key: "materialCost", label: "cost.material" },
   { key: "extraCost", label: "orders.additionalCosts" },
   { key: "energyCost", label: "cost.electricity" },
   { key: "machineCost", label: "cost.machine" },
 ] as const;
-const totalFields = [
+const costFields = [
   { key: "materialTotal", label: "cost.material" },
   { key: "extraCostsTotal", label: "orders.additionalCosts" },
   { key: "energyCost", label: "cost.electricity" },
@@ -37,22 +39,48 @@ const totalFields = [
   { key: "laborCost", label: "cost.labor" },
   { key: "packagingCost", label: "cost.packaging" },
   { key: "shippingCost", label: "orders.shipping" },
+] as const;
+const totalFields = [
+  ...costFields,
   { key: "subtotal", label: "cost.subtotal" },
   { key: "marginAmount", label: "cost.margin" },
   { key: "quantityDiscountAmount", label: "orders.discountTotal" },
   { key: "vatAmount", label: "cost.tax" },
 ] as const;
 
-function DecimalInput({ value, max, className, onChange }: {
+const precisionKey = "3dpcc:actuals:decimals";
+const precisions = [0, 1, 2, 3, 4, 5, 6];
+
+function subscribePrecision(update: () => void) {
+  window.addEventListener("storage", update);
+  return () => window.removeEventListener("storage", update);
+}
+
+function readPrecision() {
+  try {
+    const stored = localStorage.getItem(precisionKey);
+    return precisions.find((digits) => String(digits) === stored) ?? 2;
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    return null;
+  }
+}
+
+function DecimalInput({ value, max, className, onChange, digits, label }: {
   value: number;
   max: number;
   className: string;
+  digits?: number;
+  label?: string;
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <input type="number" min={0} max={max} step="0.01" required className={className}
-      value={draft ?? value.toFixed(2)}
+    <input type="number" min={0} max={max} step={digits === undefined ? "0.01" : "any"} required className={className}
+      aria-label={label}
+      value={draft ?? (digits === undefined ? value.toFixed(2) : value.toLocaleString("en-US", {
+        useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits,
+      }))}
       onFocus={(event) => setDraft(event.currentTarget.value)}
       onBlur={() => setDraft(null)}
       onChange={(event) => {
@@ -79,7 +107,16 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
 }) {
   const { t, lang } = useLocale();
   const [order, setOrder] = useState(initialOrder);
+  const [actualDraft, setActualDraft] = useState<OrderActuals | null>(null);
+  const storedPrecision = useSyncExternalStore(subscribePrecision, readPrecision, () => 2);
+  const [precisionOverride, setPrecisionOverride] = useState<number | null>(null);
+  const [precisionError, setPrecisionError] = useState(false);
+  const digits = precisionOverride ?? storedPrecision ?? 2;
+  const [actualMessage, setActualMessage] = useState<{ error: boolean; text: string } | null>(null);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
+  const actualMoney = new Intl.NumberFormat(getIntlLocale(lang), {
+    style: "currency", currency: snapshot.currency, minimumFractionDigits: digits, maximumFractionDigits: digits,
+  }).format;
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
@@ -102,7 +139,11 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
     trackingNumber: initialOrder.trackingNumber ?? "",
   });
   const result = calculateOrderSnapshot(snapshot);
+  const loss = netLoss(result.totals);
   const outdated = !orderCalculationMatchesItems(order, snapshot);
+  const plan = order.calculation && !outdated ? calculateOrderSnapshot(order.calculation).totals : null;
+  const actuals = actualDraft ?? order.actuals;
+  const comparison = plan && actuals ? compareOrderCosts(plan, actuals) : null;
   const money = (value: number) => new Intl.NumberFormat(getIntlLocale(lang), {
     style: "currency", currency: snapshot.currency,
   }).format(value);
@@ -222,9 +263,12 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
     }
   }
 
-  async function changeOrder(patch: OrderQuickUpdate) {
+  async function changeOrder(patch: OrderQuickUpdate | { actuals: OrderActuals }) {
     setBusy(true);
     setMessage(null);
+    const isActual = "actuals" in patch;
+    const notify = isActual ? setActualMessage : setMessage;
+    setActualMessage(null);
     try {
       const response = await fetch(`/api/orders/${order.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...patch, expectedUpdatedAt: order.updatedAt }),
@@ -232,9 +276,11 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ? t(body.error) : t("orders.saveFailed"));
       setOrder(body.order);
-      setMessage({ error: false, text: t("orders.saved") });
+      refreshNotifications();
+      if (isActual) setActualDraft(null);
+      notify({ error: false, text: t(isActual ? "actuals.saved" : "orders.saved") });
     } catch (error) {
-      setMessage({ error: true, text: error instanceof Error ? error.message : t("orders.saveFailed") });
+      notify({ error: true, text: error instanceof Error ? error.message : t("orders.saveFailed") });
     } finally {
       setBusy(false);
     }
@@ -338,7 +384,7 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
             done: order.shippingStatus === "delivered" || order.shippingStatus === "pickup" },
         ].map((step, index) => <div key={step.label} className="flex items-center gap-3">
           <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${step.done ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300" : "bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200"}`}>{step.done ? "✓" : index + 1}</span>
-          <div><p className="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">{t(step.label)}</p><p className="text-sm font-medium">{t(step.value)}</p></div>
+          <div><p className="text-xs text-slate-500 dark:text-slate-400">{t(step.label)}</p><p className="text-sm font-medium">{t(step.value)}</p></div>
         </div>)}
       </section>
 
@@ -591,7 +637,7 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
             t("orders.savedCalculationAt", { date: date(order.calculation.savedAt) })}
         </p>
         {outdated && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{t("orders.outdatedCalculation")}</p>}
-        <fieldset disabled={!canEdit || busy} className="mt-5 flex min-w-0 flex-col gap-4">
+        <fieldset disabled={!canEdit || busy || !!actualDraft} className="mt-5 flex min-w-0 flex-col gap-4">
           <legend className="text-sm font-medium">{t("orders.unitCosts")}</legend>
           {snapshot.items.map((item, index) => (
             <div key={item.printId} className="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
@@ -614,6 +660,15 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
             </div>
           ))}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <ProfitFields inputs={snapshot.inputs} inputClass={inputClass} maxMarkup={100}
+              onMode={(profitMode) => {
+                setSnapshot((current) => ({ ...current, inputs: { ...current.inputs, profitMode } }));
+                setDirty(true);
+              }}
+              onRate={(marginPercent) => {
+                setSnapshot((current) => ({ ...current, inputs: { ...current.inputs, marginPercent } }));
+                setDirty(true);
+              }} />
             {inputFields.map(({ key, label, max }) => (
               <label key={key} className="text-sm">{t(label)}
                 <DecimalInput max={max} className={inputClass} value={snapshot.inputs[key]}
@@ -636,16 +691,126 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
             <dt>{t("cost.totalPrice")}</dt><dd>{money(result.totals.totalPrice)}</dd>
           </div>
         </dl>
+        {loss > 0 && money(loss) !== money(0) && (
+          <p role="alert" className="mt-2 text-sm font-medium text-red-700 dark:text-red-400">
+            {t("cost.loss", { amount: money(loss) })}
+          </p>
+        )}
         {canEdit && <div className="mt-5 flex flex-wrap gap-3">
-          <button type="submit" disabled={busy || outdated}
+          <button type="submit" disabled={busy || outdated || !!actualDraft}
             className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-50">
             {busy ? t("orders.saving") : t("cost.save")}
           </button>
-          <button type="button" disabled={busy} onClick={() => void saveCalculation(true)}
+          <button type="button" disabled={busy || !!actualDraft} onClick={() => void saveCalculation(true)}
             className="rounded-lg border border-slate-300 px-4 py-2 text-sm disabled:opacity-50 dark:border-slate-600">
             {t("orders.refreshCalculation")}
           </button>
         </div>}
+      </form>
+      <form className={cardClass} onSubmit={(event) => {
+        event.preventDefault();
+        if (actualDraft && !dirty && plan) void changeOrder({ actuals: actualDraft });
+      }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">{t("actuals.title")} · {snapshot.currency}</h2>
+          <label className="flex items-center gap-2 text-sm">
+            {t("actuals.decimals")}
+            <select className="rounded-lg border border-slate-300 bg-white px-2 py-1 dark:border-slate-600 dark:bg-slate-900"
+              value={digits} onChange={(event) => {
+                setPrecisionOverride(Number(event.target.value));
+                try {
+                  localStorage.setItem(precisionKey, event.target.value);
+                  setPrecisionError(false);
+                } catch (error) {
+                  if (!(error instanceof DOMException)) throw error;
+                  setPrecisionError(true);
+                }
+              }}>
+              {precisions.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+        </div>
+        {(precisionError || storedPrecision === null) && <p role="alert" className="text-sm">{t("actuals.decimalsError")}</p>}
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+          {t(!plan || dirty ? "actuals.needsPlan" : "actuals.help")}
+        </p>
+        {plan && actuals && comparison && <>
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 text-sm">
+            <span />
+            <strong className="text-right">{t("actuals.plan")}</strong>
+            <strong className="text-right">{t("actuals.actual")}</strong>
+            {costFields.map(({ key, label }) => (
+              <div key={key} className="contents">
+                <span className="break-words">{t(label)}</span>
+                <span className="text-right">{actualMoney(plan[key])}</span>
+                {actualDraft ? <fieldset disabled={busy} className="min-w-0">
+                  <DecimalInput max={1_000_000_000} digits={digits} label={`${t("actuals.actual")} ${t(label)}`}
+                    className={`${inputClass} text-right`} value={actualDraft[key]}
+                    onChange={(value) => setActualDraft({ ...actualDraft, [key]: value })} />
+                </fieldset> : <span className="text-right">{actualMoney(actuals[key])}</span>}
+              </div>
+            ))}
+            <span>{t("actuals.failures")} ({actuals.failures.length})</span>
+            <span className="text-right">–</span>
+            <span className="text-right">{actualMoney(comparison.failureCost)}</span>
+            <strong>{t("actuals.total")}</strong>
+            <strong className="text-right">{actualMoney(plan.subtotal)}</strong>
+            <strong className="text-right">{actualMoney(comparison.actualCost)}</strong>
+            <strong>{t("actuals.profit")}</strong>
+            <strong className="text-right">{actualMoney(comparison.plannedProfit)}</strong>
+            <strong className={`text-right ${comparison.actualProfit < 0 ? "text-red-600 dark:text-red-400" : ""}`}>
+              {actualMoney(comparison.actualProfit)}
+            </strong>
+          </div>
+          <p className="mt-3 text-sm">{t("actuals.delta", { amount: actualMoney(comparison.difference) })}</p>
+          {actuals.failures.map((failure, index) => (
+            <fieldset key={index} disabled={busy} className="mt-4 grid gap-3 rounded-lg border border-slate-300 p-3 text-sm sm:grid-cols-3 dark:border-slate-600">
+              <legend className="px-1 font-medium">{t("actuals.failure")} {index + 1}</legend>
+              {actualDraft ? <>
+                <label className="sm:col-span-3">{t("actuals.reason")}
+                  <input className={inputClass} required maxLength={200} pattern=".*\S.*" value={failure.reason}
+                    onChange={(event) => setActualDraft({ ...actualDraft, failures: actuals.failures.map((entry, i) =>
+                      i === index ? { ...entry, reason: event.target.value } : entry) })} />
+                </label>
+                {(["minutes", "grams", "cost"] as const).map((key) => (
+                  <label key={key}>{t(`actuals.${key}`)}
+                    {key === "cost" ? <DecimalInput className={inputClass} max={1_000_000_000} digits={digits}
+                      value={failure.cost} onChange={(cost) => setActualDraft({ ...actualDraft,
+                        failures: actuals.failures.map((entry, i) => i === index ? { ...entry, cost } : entry) })} />
+                    : <input className={inputClass} type="number" required min={0} max={1_000_000_000} step="any"
+                      value={failure[key]} onChange={(event) => setActualDraft({ ...actualDraft,
+                        failures: actuals.failures.map((entry, i) => i === index
+                          ? { ...entry, [key]: Number(event.target.value) } : entry) })} />}
+                  </label>
+                ))}
+                <button type="button" className="justify-self-start text-red-600 dark:text-red-400"
+                  onClick={() => setActualDraft({ ...actualDraft, failures: actuals.failures.filter((_, i) => i !== index) })}>
+                  {t("actuals.remove")}
+                </button>
+              </> : <p className="break-words sm:col-span-3">
+                {failure.reason} · {failure.minutes} min · {failure.grams} g · {actualMoney(failure.cost)}
+              </p>}
+            </fieldset>
+          ))}
+        </>}
+        {canEdit && plan && <div className="mt-4 flex flex-wrap items-center gap-4 text-sm">
+          {actualDraft ? <>
+            <button type="button" disabled={busy || actualDraft.failures.length >= 100}
+              className="font-medium text-orange-700 disabled:opacity-50 dark:text-orange-400"
+              onClick={() => setActualDraft({ ...actualDraft, failures: [...actualDraft.failures,
+                { reason: "", minutes: 0, grams: 0, cost: 0 }] })}>{t("actuals.add")}</button>
+            <button type="submit" disabled={busy || dirty} className="rounded-lg bg-orange-500 px-4 py-2 font-medium text-white disabled:opacity-50">
+              {t("actuals.save")}
+            </button>
+            <button type="button" disabled={busy} onClick={() => { setActualDraft(null); setActualMessage(null); }}>
+              {t("actuals.cancel")}
+            </button>
+          </> : <button type="button" disabled={busy || dirty} className="rounded-lg border px-4 py-2 disabled:opacity-50"
+            onClick={() => { setActualDraft(order.actuals ?? plannedCosts(plan)); setActualMessage(null); }}>
+            {t(order.actuals ? "actuals.edit" : "actuals.start")}
+          </button>}
+        </div>}
+        {actualMessage && <p role={actualMessage.error ? "alert" : "status"} className="mt-2 text-sm">{actualMessage.text}</p>}
       </form>
     </div>
   );

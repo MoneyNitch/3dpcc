@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { getFilamentConnections } from "@/lib/filamentConfig";
-import { consumeExternalSpool, fetchExternalSpools, FILAMENT_PROVIDERS, FilamentServiceError, type ExternalSpoolResult } from "@/lib/externalFilaments";
+import { getFilamentConnections, loadSpoolResults } from "@/lib/filamentConfig";
+import { consumeExternalSpool, fetchExternalSpools, FILAMENT_PROVIDERS, FilamentServiceError } from "@/lib/externalFilaments";
 import { createMaterialBooking, saveMaterialBooking } from "@/lib/db";
 import { materialBookingActiveKey } from "@/lib/db/shared";
 import { authorize } from "@/lib/auth/server";
@@ -13,18 +13,7 @@ export async function GET(request: Request) {
   const denied = await authorize(request, "prints.read");
   if (denied) return denied;
   try {
-    const connections = getFilamentConnections();
-    const results = await Promise.all(FILAMENT_PROVIDERS.filter((provider) => connections[provider].url)
-      .map(async (provider): Promise<ExternalSpoolResult> => {
-        try {
-          return { provider, spools: await fetchExternalSpools(provider, connections[provider]) };
-        } catch (error) {
-          if (!(error instanceof FilamentServiceError)) throw error;
-          console.error(`Could not load filament spools (${provider}): ${error.code}`);
-          return { provider, spools: [], error: error.code };
-        }
-
-      }));
+    const results = await loadSpoolResults();
     return NextResponse.json({ results }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     console.error("Could not read filament connection configuration.");

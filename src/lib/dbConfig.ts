@@ -50,14 +50,24 @@ function ensureDataDir(): void {
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 }
 
-function getEncryptionKey(): Buffer {
+function getEncryptionKey(create = true): Buffer {
   ensureDataDir();
-  if (fs.existsSync(keyPath)) {
-    return Buffer.from(fs.readFileSync(keyPath, "utf-8").trim(), "base64");
+  try {
+    const key = Buffer.from(fs.readFileSync(keyPath, "utf-8").trim(), "base64");
+    if (key.length !== 32) throw new Error("Invalid local encryption key.");
+    return key;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    if (!create) throw new Error("Local encryption key is missing.");
   }
   const key = crypto.randomBytes(32);
-  fs.writeFileSync(keyPath, key.toString("base64"), { mode: 0o600 });
-  return key;
+  try {
+    fs.writeFileSync(keyPath, key.toString("base64"), { mode: 0o600, flag: "wx" });
+    return key;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") return getEncryptionKey(false);
+    throw error;
+  }
 }
 
 export function encryptSecret(plainText: string): string {
@@ -69,7 +79,7 @@ export function encryptSecret(plainText: string): string {
 }
 
 export function decryptSecret(payload: string): string {
-  const key = getEncryptionKey();
+  const key = getEncryptionKey(false);
   const [ivB64, authTagB64, ciphertextB64] = payload.split(":");
   const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(ivB64, "base64"));
   decipher.setAuthTag(Buffer.from(authTagB64, "base64"));

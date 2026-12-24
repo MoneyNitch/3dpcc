@@ -41,7 +41,7 @@ export const INVOICE_COST_LINES: { id: InvoiceCostLine; label: string }[] = [
   { id: "machine", label: "Maschinenkosten" },
   { id: "labor", label: "Arbeitszeit" },
   { id: "packaging", label: "Verpackung" },
-  { id: "margin", label: "Gewinnmarge" },
+  { id: "margin", label: "Gewinn vor Rabatt" },
 ];
 
 export const DEFAULT_TAX_LABEL = "MwSt. ({{vatPercent}} %)";
@@ -192,7 +192,7 @@ async function renderElement(
     : result.subtotal - (!showQuantityDiscount ? result.quantityDiscountAmount : 0);
   const marginRow = marginHidden
     ? ""
-    : `<div><span>${escapeHtml(element.lineLabels?.margin || "Gewinnmarge")}</span><span>${escapeHtml(money(result.marginAmount))}</span></div>`;
+    : `<div><span>${escapeHtml(element.lineLabels?.margin || "Gewinn vor Rabatt")}</span><span>${escapeHtml(money(result.marginAmount))}</span></div>`;
   const taxLabel = text(element.lineLabels?.tax || DEFAULT_TAX_LABEL);
   const taxRow = taxHidden
     ? ""

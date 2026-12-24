@@ -43,7 +43,7 @@ export const externalSpoolSchema = z.object({
 });
 export type ExternalSpool = z.infer<typeof externalSpoolSchema>;
 
-export function externalSpoolKey(spool: ExternalSpool): string {
+export function externalSpoolKey(spool: Pick<ExternalSpool, "provider" | "sourceUrl" | "id">): string {
   return `${spool.provider}:${spool.sourceUrl ?? ""}:${spool.id}`;
 }
 

@@ -4,6 +4,9 @@ import { z } from "zod";
 import { decryptSecret, encryptSecret } from "./dbConfig";
 import {
   FILAMENT_PROVIDERS,
+  fetchExternalSpools,
+  FilamentServiceError,
+  type ExternalSpoolResult,
   normalizeFilamentServiceUrl,
   type FilamentConnection,
   type FilamentConnectionsView,
@@ -44,6 +47,20 @@ export function getFilamentConnections(): Record<FilamentProvider, FilamentConne
     apiKey: config[provider].apiKeyEncrypted ? decryptSecret(config[provider].apiKeyEncrypted) : "",
   });
   return { spoolman: connection("spoolman"), filaman: connection("filaman") };
+}
+
+export async function loadSpoolResults(providers: readonly FilamentProvider[] = FILAMENT_PROVIDERS) {
+  const connections = getFilamentConnections();
+  return Promise.all(providers.filter((provider) => connections[provider].url)
+    .map(async (provider): Promise<ExternalSpoolResult> => {
+      try {
+        return { provider, spools: await fetchExternalSpools(provider, connections[provider]) };
+      } catch (error) {
+        if (!(error instanceof FilamentServiceError)) throw error;
+        console.error(`Could not load filament spools (${provider}): ${error.code}`);
+        return { provider, spools: [], error: error.code };
+      }
+    }));
 }
 
 export function prepareFilamentConnection(

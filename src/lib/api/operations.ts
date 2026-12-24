@@ -98,9 +98,10 @@ export function createOperations(dependencies: ApiDependencies): Operation[] {
   }
   async function persistSettings(raw: unknown, request: Request): Promise<AppSettings> {
     const settings = parse(settingsSchema, raw);
+    const current = await store.getSettings();
+    settings.maintenance = current.maintenance;
     if (authEnabled()) {
       const user = await requestIdentity(request, true);
-      const current = await store.getSettings();
       if (!canUpdateSettings(user, current, settings)) {
         throw new ApiError(403, "forbidden", "Your role does not permit changing these settings.");
       }

@@ -47,7 +47,7 @@ export async function readOrderBody(request: Request): Promise<unknown> {
   if (!/^application\/json(?:;|$)/i.test(request.headers.get("content-type") ?? "")) {
     throw new ApiError(415, "unsupported_media_type", "Use Content-Type: application/json.");
   }
-  const bytes = await readBody(request, 64 * 1024);
+  const bytes = await readBody(request, request.method === "PATCH" ? 128 * 1024 : 64 * 1024);
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
   } catch {

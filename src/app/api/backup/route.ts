@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authorize } from "@/lib/auth/server";
 import { BackupError, createBackup, maximumBackupBytes, restoreBackup } from "@/lib/backup";
 import { ApiError, parse, privateResponse, readBody, readJson } from "@/lib/api/http";
+import { BackupBusyError, withBackupLock } from "@/lib/automaticBackup";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -16,7 +17,7 @@ export async function POST(request: Request) {
   if (denied) return denied;
   try {
     const { passphrase } = parse(passphraseSchema, await readJson(request));
-    const buffer = await createBackup(passphrase);
+    const buffer = await withBackupLock(() => createBackup(passphrase));
     const response = new Response(new Uint8Array(buffer), {
       headers: {
         "Content-Type": "application/octet-stream",
@@ -25,6 +26,9 @@ export async function POST(request: Request) {
     });
     return privateResponse(response);
   } catch (error) {
+    if (error instanceof BackupBusyError) {
+      return privateResponse(NextResponse.json({ error: "Ein Backup oder eine Wiederherstellung läuft bereits." }, { status: 409 }));
+    }
     if (error instanceof BackupError) {
       return privateResponse(NextResponse.json({ error: error.message }, { status: 400 }));
     }
@@ -39,7 +43,17 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   const denied = await authorize(request, "database.manage");
   if (denied) return denied;
-  const passphrase = request.headers.get("x-3dpcc-backup-password") ?? "";
+  let passphrase = request.headers.get("x-3dpcc-backup-password") ?? "";
+  const encoding = request.headers.get("x-3dpcc-backup-password-encoding");
+  if (encoding !== null) {
+    if (encoding !== "uri") {
+      return privateResponse(NextResponse.json({ error: "Ungültige Passwortkodierung." }, { status: 400 }));
+    }
+    try { passphrase = decodeURIComponent(passphrase); }
+    catch {
+      return privateResponse(NextResponse.json({ error: "Ungültige Passwortkodierung." }, { status: 400 }));
+    }
+  }
   if (passphrase.length < 12 || passphrase.length > 256) {
     return privateResponse(NextResponse.json({ error: "Backup-Passwort muss 12 bis 256 Zeichen lang sein." }, { status: 400 }));
   }
@@ -48,9 +62,12 @@ export async function PUT(request: Request) {
   }
   try {
     const bytes = await readBody(request, maximumBackupBytes);
-    await restoreBackup(Buffer.from(bytes), passphrase);
+    await withBackupLock(() => restoreBackup(Buffer.from(bytes), passphrase));
     return privateResponse(NextResponse.json({ ok: true }));
   } catch (error) {
+    if (error instanceof BackupBusyError) {
+      return privateResponse(NextResponse.json({ error: "Ein Backup oder eine Wiederherstellung läuft bereits." }, { status: 409 }));
+    }
     if (error instanceof BackupError) {
       return privateResponse(NextResponse.json({ error: error.message }, { status: 400 }));
     }

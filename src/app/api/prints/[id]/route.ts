@@ -15,6 +15,7 @@ import { manualBreakdown, parseManualCategories, parseManualFilaments } from "@/
 import { getPreviewQueue } from "@/lib/previewQueue";
 import { z } from "zod";
 import { externalSpoolSchema } from "@/lib/externalFilaments";
+import { profitInputsSchema } from "@/lib/api/schemas";
 import { authorize } from "@/lib/auth/server";
 
 export async function GET(
@@ -40,7 +41,7 @@ export async function DELETE(
   if (denied) return denied;
   const { id } = await params;
   if ((await listOrders()).some((order) => order.items.some((item) => item.printId === id))) {
-    return NextResponse.json({ error: "Drucke, die einem Auftrag zugeordnet sind, können nicht gelöscht werden." }, { status: 409 });
+    return NextResponse.json({ error: "Drucke, die einem Auftrag zugeordnet sind, können nicht gelöscht werden.", code: "print_linked_to_order" }, { status: 409 });
   }
   if ((await getSettings()).productTypes.some((product) => product.linkedPrintId === id)) {
     return NextResponse.json({ error: "products.error.printDeleteConflict" }, { status: 409 });
@@ -50,7 +51,7 @@ export async function DELETE(
     await deletePrint(id);
   } catch (error) {
     if (isPrintLinkedToOrderError(error)) {
-      return NextResponse.json({ error: error.message }, { status: 409 });
+      return NextResponse.json({ error: error.message, code: "print_linked_to_order" }, { status: 409 });
     }
     throw error;
   }
@@ -135,6 +136,11 @@ export async function PUT(
   if (body.externalSpools !== undefined &&
     !z.record(z.string(), externalSpoolSchema).safeParse(body.externalSpools).success) {
     return NextResponse.json({ error: "Ungültige externe Spulenauswahl." }, { status: 400 });
+  }
+  if (body.profitMode !== undefined && !profitInputsSchema.safeParse({
+    profitMode: body.profitMode, marginPercent: body.marginPercent,
+  }).success) {
+    return NextResponse.json({ error: "Ungültige Kalkulation." }, { status: 400 });
   }
   await savePrintCostInputs(id, body);
   return NextResponse.json({ ok: true });

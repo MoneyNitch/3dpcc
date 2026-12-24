@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useLocale } from "@/lib/locale";
+import { AppIcon } from "./AppIcon";
 
 type Theme = "light" | "dark";
+const themeChangeEvent = "3dpcc:theme-change";
 
 function applyTheme(theme: Theme) {
   if (typeof document === "undefined") return;
@@ -12,6 +14,7 @@ function applyTheme(theme: Theme) {
   if (typeof localStorage !== "undefined") {
     localStorage.setItem("theme", theme);
   }
+  window.dispatchEvent(new Event(themeChangeEvent));
 }
 
 function getInitialTheme(): Theme {
@@ -21,11 +24,13 @@ function getInitialTheme(): Theme {
 
 export function ThemeToggle({ initialTheme }: { initialTheme?: Theme }) {
   const { t } = useLocale();
-  const [theme, setTheme] = useState<Theme>(initialTheme ?? getInitialTheme);
+  const [theme, setTheme] = useState<Theme>(() => typeof document === "undefined" ? initialTheme ?? "light" : getInitialTheme());
 
   useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
+    const syncTheme = () => setTheme(getInitialTheme());
+    window.addEventListener(themeChangeEvent, syncTheme);
+    return () => window.removeEventListener(themeChangeEvent, syncTheme);
+  }, []);
 
   return (
     <button
@@ -36,9 +41,9 @@ export function ThemeToggle({ initialTheme }: { initialTheme?: Theme }) {
       }}
       aria-label={theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
       title={theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
-      className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-lg hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
     >
-      {theme === "dark" ? "☀️" : "🌙"}
+      <AppIcon name={theme === "dark" ? "sun" : "moon"} size={18} />
     </button>
   );
 }

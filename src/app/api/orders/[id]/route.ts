@@ -6,6 +6,7 @@ import { orderCustomer } from "@/lib/customers";
 import { authorize } from "@/lib/auth/server";
 import { orderInputSchema, orderQuickUpdateSchema, readOrderBody } from "@/lib/orders";
 import { orderGcodeFiles } from "@/lib/orderGcode";
+import { orderActualsSchema, orderCalculationMatchesItems } from "@/lib/orderCalculation";
 import type { PrintOrder } from "@/lib/types";
 
 export async function PATCH(
@@ -26,19 +27,40 @@ export async function PATCH(
     }
     throw error;
   }
-  const parsed = orderQuickUpdateSchema.safeParse(body);
+  const parsed = z.union([orderQuickUpdateSchema, z.strictObject({
+    expectedUpdatedAt: z.iso.datetime(), actuals: orderActualsSchema,
+  }), z.strictObject({
+    expectedUpdatedAt: z.iso.datetime(), plannedStart: z.iso.datetime().nullable(),
+    printerId: orderInputSchema.shape.printerId.removeDefault(),
+  })]).safeParse(body);
   if (!parsed.success) {
+    if (body && typeof body === "object" && "actuals" in body) {
+      return NextResponse.json({ error: "actuals.invalid" }, { status: 400 });
+    }
     return NextResponse.json({ error: "Bitte wähle einen gültigen Status oder eine gültige Priorität." }, { status: 400 });
   }
   const order = (await listOrders()).find((item) => item.id === id);
   if (!order) return NextResponse.json({ error: "Auftrag nicht gefunden." }, { status: 404 });
   const { expectedUpdatedAt, ...patch } = parsed.data;
+  if ("plannedStart" in patch) {
+    const settings = await getSettings();
+    if (!settings.features.orders || (order.status !== "open" && order.status !== "in_progress")) {
+      return NextResponse.json({ error: "orders.workflow.conflict" }, { status: 409 });
+    }
+    if (patch.printerId && !settings.printers.some((printer) => printer.id === patch.printerId)) {
+      return NextResponse.json({ error: "orders.queue.unknownPrinter" }, { status: 400 });
+    }
+  }
+  if ("actuals" in patch && (!order.calculation || !orderCalculationMatchesItems(order, order.calculation))) {
+    return NextResponse.json({ error: "actuals.needsPlan" }, { status: 409 });
+  }
   if (expectedUpdatedAt && expectedUpdatedAt !== order.updatedAt) {
     return NextResponse.json({ error: "orders.workflow.conflict" }, { status: 409 });
   }
   const updated: PrintOrder = {
     ...order,
     ...patch,
+    ...("printerId" in patch && patch.printerId !== (order.printerId ?? null) ? { queuePosition: undefined } : {}),
     updatedAt: new Date().toISOString(),
   };
   const saved = expectedUpdatedAt ? await saveOrder(updated, expectedUpdatedAt) : await saveOrder(updated);

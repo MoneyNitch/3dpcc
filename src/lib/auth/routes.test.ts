@@ -18,6 +18,7 @@ test("real routes enforce bootstrap, browser sessions, custom rights, user-bound
     import * as users from ${moduleUrl("../../app/api/users/route.ts")};
     import * as prints from ${moduleUrl("../../app/api/prints/route.ts")};
     import * as print from ${moduleUrl("../../app/api/prints/[id]/route.ts")};
+    import * as printArchive from ${moduleUrl("../../app/api/prints/[id]/archive/route.ts")};
     import * as model from ${moduleUrl("../../app/api/prints/[id]/model/route.ts")};
     import * as plates from ${moduleUrl("../../app/api/prints/[id]/plates/route.ts")};
     import * as download from ${moduleUrl("../../app/api/prints/[id]/download/route.ts")};
@@ -31,6 +32,9 @@ test("real routes enforce bootstrap, browser sessions, custom rights, user-bound
     import * as orders from ${moduleUrl("../../app/api/orders/route.ts")};
     import * as customers from ${moduleUrl("../../app/api/customers/route.ts")};
     import * as accessories from ${moduleUrl("../../app/api/accessories/route.ts")};
+    import * as maintenance from ${moduleUrl("../../app/api/maintenance/route.ts")};
+    import * as purchasing from ${moduleUrl("../../app/api/purchasing/route.ts")};
+    import * as notifications from ${moduleUrl("../../app/api/notifications/route.ts")};
     import * as labels from ${moduleUrl("../../app/api/labels/route.ts")};
     import * as labelTemplates from ${moduleUrl("../../app/api/label-templates/route.ts")};
     import * as customer from ${moduleUrl("../../app/api/customers/[id]/route.ts")};
@@ -56,15 +60,18 @@ test("real routes enforce bootstrap, browser sessions, custom rights, user-bound
       return response;
     }
     const reads = [prints.GET, (r) => print.GET(r, ctx), (r) => model.GET(r, ctx), (r) => download.GET(r, ctx),
-      settings.GET, database.GET, spools.GET, queue.GET, support.GET, orders.GET,
+      settings.GET, database.GET, spools.GET, queue.GET, support.GET, orders.GET, notifications.GET,
       (r) => orderGcode.GET(r, ctx), (r) => orderCalculation.GET(r, ctx), users.GET, customers.GET];
     for (const handler of reads) assert.equal((await handler(request())).status, 401);
     const writes = [
       ["POST", (r) => orderInvoice.POST(r, ctx)],
       ["POST", prints.POST], ["DELETE", (r) => print.DELETE(r, ctx)], ["PUT", (r) => print.PUT(r, ctx)],
       ["PATCH", (r) => print.PATCH(r, ctx)], ["POST", (r) => model.POST(r, ctx)],
+      ["PATCH", (r) => printArchive.PATCH(r, ctx)],
       ["POST", (r) => plates.POST(r, ctx)], ["PATCH", (r) => plates.PATCH(r, ctx)],
       ["PUT", settings.PUT], ["PUT", database.PUT], ["PUT", integrations.PUT],
+      ["POST", maintenance.POST],
+      ["POST", purchasing.POST],
       ["PATCH", queue.PATCH], ["DELETE", queue.DELETE], ["POST", support.POST], ["POST", users.POST],
       ["POST", spools.POST],
       ["PUT", (r) => orderCalculation.PUT(r, ctx)],

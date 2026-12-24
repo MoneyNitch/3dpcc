@@ -1,4 +1,5 @@
 import type { AccessoryStockMovement, AppSettings, Customer, MaterialBooking, ParsedPrint, PrintCostInputs, PrintOrder } from "../types";
+import type { Purchasing } from "../purchasing";
 import { resolveDbConnection, type ResolvedDbConnection } from "../dbConfig";
 import { materialBookingActiveKey, recordOrderDeliveryDate, type ApplicationDataSnapshot, type DataStore } from "./shared";
 import { originalArchives } from "../originalArchives";
@@ -63,6 +64,10 @@ export async function listPrints(): Promise<ParsedPrint[]> {
 
 export async function getPrint(id: string): Promise<ParsedPrint | null> {
   return (await getStore()).getPrint(id);
+}
+
+export async function setPrintArchived(id: string, archived: boolean): Promise<boolean> {
+  return (await getStore()).setPrintArchived(id, archived);
 }
 
 export async function savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void> {
@@ -192,10 +197,15 @@ export async function listAccessoryStockMovements(): Promise<AccessoryStockMovem
   return (await getStore()).listAccessoryStockMovements();
 }
 
+export async function getPurchasing() {
+  return (await getStore()).getPurchasing();
+}
+
 export async function applyAccessoryStockMovements(
   movements: AccessoryStockMovement[],
+  purchase?: Purchasing,
 ): Promise<"applied" | "duplicate" | "insufficient" | "limit" | "not_found"> {
-  return (await getStore()).applyAccessoryStockMovements(movements);
+  return (await getStore()).applyAccessoryStockMovements(movements, purchase);
 }
 
 export async function deleteOrder(id: string): Promise<void> {
@@ -214,6 +224,7 @@ export async function getApplicationDataSnapshot(): Promise<ApplicationDataSnaps
   ]);
   return {
     settings,
+    purchasing: await store.getPurchasing(),
     customers,
     orders,
     materialBookings,
@@ -248,7 +259,19 @@ export async function transferDatabaseData(targetConnection: ResolvedDbConnectio
   if (customers.some((customer) => targetCustomerIds.has(customer.id))) {
     throw new Error("Mindestens ein Kunde existiert bereits in der Zieldatenbank.");
   }
+  const purchasing = await source.getPurchasing();
+  if ((await target.getPurchasing()).revision) throw new Error("Einkaufsdaten existieren bereits in der Zieldatenbank.");
+  const existingMaintenance = (await target.getSettings()).maintenance;
+  if (existingMaintenance.some((row) => settings.maintenance.some((item) => item.printerId === row.printerId))) {
+    throw new Error("Wartungsdaten für diesen Drucker existieren bereits in der Zieldatenbank.");
+  }
   await target.saveSettings(settings);
+  if (purchasing.revision && await target.applyAccessoryStockMovements([], { ...purchasing, revision: 1 }) !== "applied") {
+    throw new Error("Einkaufsdaten konnten nicht übertragen werden.");
+  }
+  if (settings.maintenance.length) {
+    await target.updateSettings((current) => ({ ...current, maintenance: [...current.maintenance, ...settings.maintenance] }));
+  }
   for (const customer of customers) {
     if (!(await target.saveCustomer(customer))) throw new Error(`Kunde existiert bereits in der Zieldatenbank: ${customer.id}`);
   }

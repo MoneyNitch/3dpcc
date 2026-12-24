@@ -19,6 +19,18 @@ services:
       - AUTH_ENABLED=${AUTH_ENABLED:-true}
       - AUTH_COOKIE_SECURE=${AUTH_COOKIE_SECURE:-false}
       - AUTH_ORIGIN=${AUTH_ORIGIN:-}
+      - AUTH_SECRET=${AUTH_SECRET:-}
+      - AUTO_BACKUP_PASSPHRASE=${AUTO_BACKUP_PASSPHRASE:-}
+      # Set TZ explicitly for the desired local backup time (e.g. Europe/Berlin).
+      - TZ=${TZ:-}
+      - PASSKEY_ORIGIN=${PASSKEY_ORIGIN:-}
+      - OIDC_ENABLED=${OIDC_ENABLED:-false}
+      - OIDC_ORIGIN=${OIDC_ORIGIN:-}
+      - OIDC_ISSUER=${OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_CLIENT_AUTH=${OIDC_CLIENT_AUTH:-client_secret_basic}
+      - OIDC_AUTO_PROVISION=${OIDC_AUTO_PROVISION:-false}
       # Legacy API keys apply only with AUTH_ENABLED=false.
       - API_KEYS=${API_KEYS:-}
     volumes:

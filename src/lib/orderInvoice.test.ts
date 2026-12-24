@@ -54,14 +54,14 @@ test("order invoice routes preserve saved pricing, validate snapshots and reserv
     assert.match(html,/Saved cover/);
     assert.match(html,/Invoice &lt;contact&gt;/);
     assert.match(html,/Historical billing/);
-    assert.match(html,/\\$51\\.41/);
+    assert.match(html,/\\$50\\.77/);
     assert.match(html,/30\\.0 g/);
     assert.match(html,/Tax \\(19 %\\)/);
     assert.doesNotMatch(html,/window\\.print\\(\\)/);
     const rowAmounts=[...html.matchAll(/<tr><td>Saved [^<]+<\\/td><td>\\d+<\\/td><td>[^<]+<\\/td><td>\\$([\\d.]+)<\\/td><\\/tr>/g)]
       .map((match)=>Math.round(Number(match[1])*100));
     assert.equal(rowAmounts.length,2);
-    assert.equal(rowAmounts.reduce((sum,amount)=>sum+amount,0),5141);
+    assert.equal(rowAmounts.reduce((sum,amount)=>sum+amount,0),5077);
     assert.equal((await db.getSettings()).numbering.invoice.nextNumber,1);
     assert.deepEqual((await db.listOrders()).find((entry)=>entry.id===order.id),order);
     const exports=await Promise.all([1,2].map(()=>invoices.POST(request({...details,preview:false}),ctx)));

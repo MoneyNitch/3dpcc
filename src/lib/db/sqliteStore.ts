@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { readPurchasing, type Purchasing } from "../purchasing";
 import path from "node:path";
 import fs from "node:fs";
 import type { AccessoryStockMovement, AppSettings, Customer, MaterialBooking, ParsedPrint, PrintCostInputs, PrintOrder } from "../types";
@@ -22,6 +23,7 @@ function openDb(): Database.Database {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.exec(`
+    CREATE TABLE IF NOT EXISTS purchasing (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS customers (
       id TEXT PRIMARY KEY,
       updated_at TEXT NOT NULL,
@@ -114,7 +116,7 @@ export function createSqliteStore(): DataStore {
 
   async function saveSettings(settings: AppSettings, preserveManaged = false): Promise<void> {
     await updateSettings((current) => preserveManaged
-      ? { ...settings, nextAccessoryNumber: current.nextAccessoryNumber, accessoryMaterials: current.accessoryMaterials, labelTemplates: current.labelTemplates, productTypes: current.productTypes }
+      ? { ...settings, maintenance: current.maintenance, nextAccessoryNumber: current.nextAccessoryNumber, accessoryMaterials: current.accessoryMaterials, labelTemplates: current.labelTemplates, productTypes: current.productTypes }
       : preserveAccessoryStock(settings, current));
   }
 
@@ -147,6 +149,11 @@ export function createSqliteStore(): DataStore {
       | { data: string }
       | undefined;
     return row ? (JSON.parse(row.data) as ParsedPrint) : null;
+  }
+
+  async function setPrintArchived(id: string, archived: boolean): Promise<boolean> {
+    return db.prepare("UPDATE prints SET data = json_set(data, '$.archived', json(?)) WHERE id = ?")
+      .run(JSON.stringify(archived), id).changes > 0;
   }
 
   async function savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void> {
@@ -265,12 +272,19 @@ export function createSqliteStore(): DataStore {
     return rows.map((row) => JSON.parse(row.data) as AccessoryStockMovement);
   }
 
+  function purchaseState() {
+    const row = db.prepare("SELECT data FROM purchasing WHERE id = 1").get() as { data: string } | undefined;
+    return readPurchasing(row?.data);
+  }
+
   async function applyAccessoryStockMovements(
     movements: AccessoryStockMovement[],
+    purchase?: Purchasing,
   ): Promise<"applied" | "duplicate" | "insufficient" | "limit" | "not_found"> {
     const apply = db.transaction(() => {
       const existing = db.prepare("SELECT data FROM settings WHERE id = 1").get() as { data: string } | undefined;
       if (!existing) return "not_found" as const;
+      if (purchase && purchaseState().revision + 1 !== purchase.revision) return "duplicate" as const;
       const settings = migrateSettings(JSON.parse(existing.data));
       const items = new Map(settings.accessoryMaterials.map((item) => [item.id, item]));
       if (movements.some((movement) => !items.has(movement.accessoryId))) return "not_found" as const;
@@ -298,6 +312,8 @@ export function createSqliteStore(): DataStore {
         })),
       };
       db.prepare("UPDATE settings SET data = ? WHERE id = 1").run(JSON.stringify(updatedSettings));
+      if (purchase) db.prepare("INSERT INTO purchasing (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data")
+        .run(JSON.stringify(purchase));
       const insert = db.prepare(
         "INSERT INTO accessory_stock_movements (id, accessory_id, created_at, reference_key, data) VALUES (?, ?, ?, ?, ?)"
       );
@@ -325,6 +341,7 @@ export function createSqliteStore(): DataStore {
     const replace = db.transaction(() => {
       db.exec("DELETE FROM order_items; DELETE FROM material_bookings; DELETE FROM accessory_stock_movements; DELETE FROM print_models; DELETE FROM prints; DELETE FROM orders; DELETE FROM settings;");
       db.prepare("INSERT INTO settings (id, data) VALUES (1, ?)").run(JSON.stringify(data.settings));
+      db.prepare("INSERT OR REPLACE INTO purchasing (id, data) VALUES (1, ?)").run(JSON.stringify(data.purchasing));
       db.exec("DELETE FROM customers");
       const customerStatement = db.prepare("INSERT INTO customers (id, updated_at, data) VALUES (?, ?, ?)");
       for (const customer of data.customers ?? []) customerStatement.run(customer.id, customer.updatedAt, JSON.stringify(customer));
@@ -376,6 +393,7 @@ export function createSqliteStore(): DataStore {
     savePrint,
     listPrints,
     getPrint,
+    setPrintArchived,
     savePrintModel,
     getPrintModel,
     listPrintModels,
@@ -392,6 +410,7 @@ export function createSqliteStore(): DataStore {
     saveMaterialBooking,
     listAccessoryStockMovements,
     applyAccessoryStockMovements,
+    getPurchasing: async () => purchaseState(),
     importAccessoryStockMovements,
     replaceApplicationData,
   };

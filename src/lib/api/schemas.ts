@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { validProfitRate } from "../costCalculator";
+import { maintenanceSchema } from "../maintenance";
 import { CURRENCY_CODES } from "../currency";
 import { externalSpoolSchema } from "../externalFilaments";
 import { labelTemplatesSchema } from "../labelTemplates";
@@ -18,6 +20,7 @@ export const accessorySchema = z.strictObject({
   id: idSchema, name, pricePerPack: amount, unitsPerPack: z.number().int().positive().max(1_000_000),
   numericId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1).optional(),
   stockQuantity: z.number().int().min(0).max(1_000_000_000).default(0),
+  minimumStock: z.number().int().min(0).max(1_000_000_000).optional(),
 });
 export const accessoryStockMovementSchema = z.strictObject({
   id: idSchema,
@@ -81,6 +84,7 @@ const featuresSchema = z.strictObject({
   quotes: z.boolean(),
 });
 export const settingsSchema = z.strictObject({
+  maintenance: z.array(maintenanceSchema).default([]).refine((rows) => new Set(rows.map((row) => row.printerId)).size === rows.length),
   nextAccessoryNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1),
   features: featuresSchema.default({ customers: true, products: true, orders: true, invoices: true, quotes: true }),
   labelTemplates: labelTemplatesSchema.default([]),
@@ -123,6 +127,7 @@ export const settingsPatchSchema = z.strictObject(settingsSchema.shape).partial(
   features: featuresSchema.partial().optional(),
   labelTemplates: labelTemplatesSchema.optional(),
   productTypes: settingsSchema.shape.productTypes.unwrap().optional(),
+  maintenance: settingsSchema.shape.maintenance.unwrap().optional(),
   nextAccessoryNumber: settingsSchema.shape.nextAccessoryNumber.unwrap().optional(),
   general: settingsSchema.shape.general.partial().optional(),
   costs: settingsSchema.shape.costs.partial().optional(),
@@ -131,10 +136,13 @@ export const settingsPatchSchema = z.strictObject(settingsSchema.shape).partial(
   }).optional(),
 }).refine((body) => Object.keys(body).length > 0, "Provide at least one setting.");
 
-export const costInputsSchema = z.strictObject({
+const costInputFields = z.strictObject({
+  profitMode: z.enum(["markup", "margin"]).optional(),
   laborMinutes: amount, packagingCost: amount, marginPercent: amount, vatPercent: percent,
   quantityDiscountThreshold: z.number().int().positive().max(1_000_000),
   quantityDiscountPercent: percent,
+  targetPricePerUnit: amount.nullable().default(null),
+  roundPriceTo99: z.boolean().optional(),
   materialPriceOverrides: z.record(idSchema, amount),
   externalSpools: z.record(idSchema, externalSpoolSchema),
   quantity: z.number().int().positive().max(1_000_000),
@@ -146,7 +154,13 @@ export const costInputsSchema = z.strictObject({
     .max(1000).refine(uniqueIds, "Extra cost IDs must be unique."),
   printerId: idSchema.nullable(),
 });
-export const costInputsPatchSchema = costInputsSchema.partial();
+export const costInputsPatchSchema = costInputFields.partial();
+const profitRateError = {
+  path: ["marginPercent"], message: "Profit margin must be below 100%.",
+};
+export const costInputsSchema = costInputFields.refine(validProfitRate, profitRateError);
+export const profitInputsSchema = costInputFields.pick({ profitMode: true, marginPercent: true })
+  .refine(validProfitRate, profitRateError);
 export const filamentSchema = z.strictObject({
   filamentId: idSchema, type: z.string().trim().min(1).max(100), color, usedGramsTotal: amount,
 });
@@ -199,7 +213,7 @@ export const plateSchema = z.object({
   thumbnailBase64: z.string().nullable(),
 });
 export const printSchema = z.object({
-  id: z.uuid(), fileName: z.string(), displayName: z.string().optional(), manual: z.boolean().optional(),
+  id: z.uuid(), fileName: z.string(), displayName: z.string().optional(), manual: z.boolean().optional(), archived: z.boolean().optional(),
   createdAt: z.string(), plate: plateSchema, plates: z.array(plateSchema).optional(),
   previewSource: z.object({ printId: z.uuid(), plateIndex: z.number() }).optional(),
 });

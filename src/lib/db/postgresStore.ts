@@ -1,8 +1,10 @@
 import { Pool } from "pg";
+import { readPurchasing, type Purchasing } from "../purchasing";
 import type { AccessoryStockMovement, AppSettings, Customer, MaterialBooking, ParsedPrint, PrintCostInputs, PrintOrder } from "../types";
 import { defaultSettings, materialBookingActiveKey, migrateSettings, preserveAccessoryStock, PrintLinkedToOrderError, printModelKey, type ApplicationDataSnapshot, type DataStore } from "./shared";
 
 async function ensureSchema(pool: Pool): Promise<void> {
+  await pool.query("CREATE TABLE IF NOT EXISTS purchasing (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
   await pool.query("CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, updated_at TEXT NOT NULL, data TEXT NOT NULL)");
   await pool.query(`
     CREATE TABLE IF NOT EXISTS prints (
@@ -106,7 +108,7 @@ export function createPostgresStore(connectionString?: string): DataStore {
 
   async function saveSettings(settings: AppSettings, preserveManaged = false): Promise<void> {
     await updateSettings((current) => preserveManaged
-      ? { ...settings, nextAccessoryNumber: current.nextAccessoryNumber, accessoryMaterials: current.accessoryMaterials, labelTemplates: current.labelTemplates, productTypes: current.productTypes }
+      ? { ...settings, maintenance: current.maintenance, nextAccessoryNumber: current.nextAccessoryNumber, accessoryMaterials: current.accessoryMaterials, labelTemplates: current.labelTemplates, productTypes: current.productTypes }
       : preserveAccessoryStock(settings, current));
   }
 
@@ -142,6 +144,15 @@ export function createPostgresStore(connectionString?: string): DataStore {
       [id]
     );
     return rows[0] ? (JSON.parse(rows[0].data) as ParsedPrint) : null;
+  }
+
+  async function setPrintArchived(id: string, archived: boolean): Promise<boolean> {
+    await ready;
+    const result = await pool.query(
+      "UPDATE prints SET data = jsonb_set(data::jsonb, '{archived}', to_jsonb($1::boolean))::text WHERE id = $2",
+      [archived, id]
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   async function savePrintModel(id: string, model: Buffer, plateIndex?: number): Promise<void> {
@@ -310,8 +321,15 @@ export function createPostgresStore(connectionString?: string): DataStore {
     return rows.map((row) => JSON.parse(row.data) as AccessoryStockMovement);
   }
 
+  async function getPurchasing() {
+    await ready;
+    const { rows } = await pool.query<{ data: string }>("SELECT data FROM purchasing WHERE id = 1");
+    return readPurchasing(rows[0]?.data);
+  }
+
   async function applyAccessoryStockMovements(
     movements: AccessoryStockMovement[],
+    purchase?: Purchasing,
   ): Promise<"applied" | "duplicate" | "insufficient" | "limit" | "not_found"> {
     await ready;
     const client = await pool.connect();
@@ -323,6 +341,13 @@ export function createPostgresStore(connectionString?: string): DataStore {
         return "not_found";
       }
 
+      if (purchase) {
+        const result = await client.query<{ data: string }>("SELECT data FROM purchasing WHERE id = 1 FOR UPDATE");
+        if (readPurchasing(result.rows[0]?.data).revision + 1 !== purchase.revision) {
+          await client.query("ROLLBACK");
+          return "duplicate";
+        }
+      }
       const settings = migrateSettings(JSON.parse(rows[0].data));
       const items = new Map(settings.accessoryMaterials.map((item) => [item.id, item]));
       if (movements.some((movement) => !items.has(movement.accessoryId))) {
@@ -360,6 +385,8 @@ export function createPostgresStore(connectionString?: string): DataStore {
         })),
       };
       await client.query("UPDATE settings SET data = $1 WHERE id = 1", [JSON.stringify(updatedSettings)]);
+      if (purchase) await client.query("INSERT INTO purchasing (id, data) VALUES (1, $1) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+        [JSON.stringify(purchase)]);
       for (const movement of movements) {
         await client.query(
           "INSERT INTO accessory_stock_movements (id, accessory_id, created_at, reference_key, data) VALUES ($1, $2, $3, $4, $5)",
@@ -409,6 +436,8 @@ export function createPostgresStore(connectionString?: string): DataStore {
       await client.query("DELETE FROM orders");
       await client.query("DELETE FROM settings");
       await client.query("INSERT INTO settings (id, data) VALUES (1, $1)", [JSON.stringify(data.settings)]);
+      await client.query("INSERT INTO purchasing (id, data) VALUES (1, $1) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+        [JSON.stringify(data.purchasing)]);
       await client.query("DELETE FROM customers");
       for (const customer of data.customers ?? []) {
         await client.query("INSERT INTO customers (id, updated_at, data) VALUES ($1, $2, $3)", [customer.id, customer.updatedAt, JSON.stringify(customer)]);
@@ -482,6 +511,7 @@ export function createPostgresStore(connectionString?: string): DataStore {
     savePrint,
     listPrints,
     getPrint,
+    setPrintArchived,
     savePrintModel,
     getPrintModel,
     listPrintModels,
@@ -498,6 +528,7 @@ export function createPostgresStore(connectionString?: string): DataStore {
     saveMaterialBooking,
     listAccessoryStockMovements,
     applyAccessoryStockMovements,
+    getPurchasing,
     importAccessoryStockMovements,
     replaceApplicationData,
   };

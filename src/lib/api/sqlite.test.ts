@@ -31,6 +31,7 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     import { POST as reverseBooking } from ${JSON.stringify(new URL("../../app/api/filament-bookings/route.ts", import.meta.url).href)};
     import { saveFilamentConnection } from ${JSON.stringify(new URL("../filamentConfig.ts", import.meta.url).href)};
     import { DELETE as deletePrintRoute } from ${JSON.stringify(new URL("../../app/api/prints/[id]/route.ts", import.meta.url).href)};
+    import { PATCH as archivePrint } from ${JSON.stringify(new URL("../../app/api/prints/[id]/archive/route.ts", import.meta.url).href)};
     import AdmZip from ${JSON.stringify(pathToFileURL(requireModule.resolve("adm-zip")).href)};
     const store = createSqliteStore();
     saveFilamentConnection("spoolman", { url: "http://localhost:7912", apiKey: "" });
@@ -96,6 +97,18 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     });
     assert.equal(created.status, 201);
     const { print } = await created.json();
+    const archive = (id, body) => archivePrint(new Request("http://localhost", {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }), { params: Promise.resolve({ id }) });
+    assert.equal((await archive(print.id, { archived: "true" })).status, 400);
+    assert.equal((await archive(crypto.randomUUID(), { archived: true })).status, 404);
+    assert.equal((await archive(print.id, { archived: true })).status, 200);
+    assert.equal((await archive(print.id, { archived: true })).status, 200);
+    assert.equal((await store.getPrint(print.id)).archived, true);
+    assert.equal((await createSqliteStore().getPrint(print.id)).archived, true);
+    assert.equal((await store.getPrint(print.id)).displayName, "Persistent API print");
+    assert.equal((await archive(print.id, { archived: false })).status, 200);
+    assert.equal((await store.getPrint(print.id)).archived, false);
     assert.equal((await send("/prints/" + print.id + "/cost-inputs", "PUT", { quantity: 4 })).status, 200);
     assert.equal((await send("/settings", "PATCH", { general: { companyName: "API test" } })).status, 200);
     const reopened = createSqliteStore();
@@ -200,8 +213,23 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     assert.equal((await saveOrderCalculation({ expectedUpdatedAt: "2000-01-01T00:00:00.000Z" })).status, 409);
     assert.equal((await saveOrderCalculation({ currency: "USD" })).status, 409);
     assert.equal((await saveOrderCalculation({ itemCosts: [itemCosts[0], itemCosts[0]] })).status, 400);
+    const actuals = { materialTotal: 12, extraCostsTotal: 0, machineCost: 3, energyCost: 1,
+      laborCost: 0, packagingCost: 2, shippingCost: 8,
+      failures: [{ reason: "Jam", minutes: 20, grams: 5.5, cost: 1.3 }] };
+    async function saveActuals(expectedUpdatedAt) {
+      return updateOrderStatus(new Request("http://localhost/api/orders/" + order.id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actuals, expectedUpdatedAt }),
+      }), { params: Promise.resolve({ id: order.id }) });
+    }
+    assert.equal((await saveActuals((await reopened.listOrders())[0].updatedAt)).status, 409);
     assert.equal((await saveOrderCalculation()).status, 200);
     let frozenSnapshot = (await reopened.listOrders())[0].calculation;
+    const beforeActuals = (await reopened.listOrders())[0].updatedAt;
+    assert.equal((await saveActuals(beforeActuals)).status, 200);
+    assert.equal((await saveActuals(beforeActuals)).status, 409);
+    assert.deepEqual((await reopened.listOrders())[0].actuals, actuals);
+    assert.deepEqual((await reopened.listOrders())[0].calculation, frozenSnapshot);
     assert.equal(frozenSnapshot.inputs.shippingCost, 8);
     assert.equal(frozenSnapshot.items[0].materialCost, itemCosts[0].materialCost);
     const originalSettings = await reopened.getSettings();
@@ -237,6 +265,7 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
       params: Promise.resolve({ id: print.id }),
     });
     assert.equal(linkedDelete.status, 409);
+    assert.equal((await linkedDelete.json()).code, "print_linked_to_order");
     const updatedOrder = await updateOrder(new Request("http://localhost/api/orders/" + order.id, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...orderBody, items: [{ printId: print.id, quantity: 3 }], status: "in_progress" }),
@@ -244,6 +273,8 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
     assert.equal(updatedOrder.status, 200);
     assert.equal((await reopened.listOrders())[0].status, "in_progress");
     assert.deepEqual((await reopened.listOrders())[0].calculation, refreshedSnapshot);
+    assert.deepEqual((await reopened.listOrders())[0].actuals, actuals);
+    assert.equal((await saveActuals((await reopened.listOrders())[0].updatedAt)).status, 409);
     const outdatedRead = await calculateOrder(new Request("http://localhost"), { params: Promise.resolve({ id: order.id }) });
     assert.equal((await outdatedRead.json()).outdated, true);
     assert.equal((await saveOrderCalculation()).status, 409);
@@ -278,6 +309,23 @@ test("API writes survive reopening the SQLite backend in an isolated data direct
       body: JSON.stringify({ status: "invalid" }),
     }), { params: Promise.resolve({ id: order.id }) });
     assert.equal(invalidStatus.status, 400);
+    const schedule = (plannedStart, expectedUpdatedAt, printerId = assignedPrinterId) => updateOrderStatus(
+      new Request("http://localhost/api/orders/" + secondOrder.id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({plannedStart, expectedUpdatedAt, printerId}),
+      }), { params: Promise.resolve({ id: secondOrder.id }) });
+    const scheduledOrder = async () => (await reopened.listOrders()).find((item) => item.id === secondOrder.id);
+    const revision = (await scheduledOrder()).updatedAt;
+    const start = "2026-11-26T12:00:00.000Z";
+    assert.equal((await schedule("bad", revision)).status, 400);
+    assert.equal((await schedule(start, revision, "missing")).status, 400);
+    assert.equal((await schedule(start, revision)).status, 200);
+    assert.equal((await scheduledOrder()).plannedStart, start);
+    assert.equal((await scheduledOrder()).queuePosition, 0);
+    assert.equal((await schedule(null, revision)).status, 409);
+    assert.equal((await schedule(null, (await scheduledOrder()).updatedAt, null)).status, 200);
+    assert.equal((await scheduledOrder()).plannedStart, null);
+    assert.equal((await scheduledOrder()).queuePosition, undefined);
     assert.equal((await deleteOrder(new Request("http://localhost", { method: "DELETE" }), {
       params: Promise.resolve({ id: order.id }),
     })).status, 200);

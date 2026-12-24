@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useLocale } from "@/lib/locale";
+import { AppIcon } from "./AppIcon";
 
 export function UploadForm() {
   const router = useRouter();
@@ -73,7 +74,9 @@ export function UploadForm() {
           }
         }}
       />
-      <p className="text-4xl">📦</p>
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <AppIcon name="box" size={24} />
+      </div>
       <p className="mt-2 font-medium text-slate-700 dark:text-slate-200">
         {isUploading ? t("upload.processing") : t("upload.dropText")}
       </p>

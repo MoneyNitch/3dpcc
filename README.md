@@ -140,8 +140,10 @@ docker run -d --name 3d-pcc --restart unless-stopped -p 127.0.0.1:3000:3000 -v 3
   profit and tax. Prints and orders default to markup on cost (including older
   records). Choose `profitMode: "margin"` instead of `"markup"` to apply
   `marginPercent` to the net selling price before discounts (below 100%).
-  Shipping is excluded from both bases on orders. A target price overrides
-  the print rate. Both calculators warn when discounted net revenue falls
+  Shipping is excluded from both bases on orders. Markups can exceed 100%.
+  A print target price overrides the print rate. The optional order target
+  (`targetTotalPrice`) fixes the final total including shipping and tax after
+  discounts. Clear it to use the manual rate again. Both calculators warn when discounted net revenue falls
   below cost. Print material prices show their source: manual, external spool,
   type and color, type only, first listed material or default price.
 - Configurable material prices, printer profiles and cost settings

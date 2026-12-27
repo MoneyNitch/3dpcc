@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.10.1 — Target prices for orders
+
+### Added
+- Set and save a target total for an entire order, including shipping and tax
+  after discounts. The calculator works backwards to show the required markup
+  or margin and the profit before and after discounts.
+- Clear the target to return to the previous manual rate. A 100% discount
+  only allows a final price of zero.
+
+### Changed
+- Order markups can now exceed 100%, just like print markups. Profit margins
+  based on the net selling price must still stay below 100%.
+
 ## v0.10.0 — Production scheduling, purchasing and profitability
 
 ### Production and maintenance

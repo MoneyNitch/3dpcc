@@ -139,6 +139,13 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
     trackingNumber: initialOrder.trackingNumber ?? "",
   });
   const result = calculateOrderSnapshot(snapshot);
+  const { targetTotalPrice, discountPercent, profitMode, shippingCost } = snapshot.inputs;
+  const unreachable = targetTotalPrice !== undefined && targetTotalPrice > 0 && discountPercent >= 100;
+  const basis = (profitMode === "margin" ? result.totals.priceBeforeVat : result.totals.subtotal) - shippingCost;
+  const derivedRate = targetTotalPrice === undefined ? undefined
+    : basis > 0 && discountPercent < 100
+      ? (result.totals.marginAmount / basis * 100).toLocaleString(getIntlLocale(lang), { maximumFractionDigits: 2 })
+      : t("cost.marginNotAvailable");
   const loss = netLoss(result.totals);
   const outdated = !orderCalculationMatchesItems(order, snapshot);
   const plan = order.calculation && !outdated ? calculateOrderSnapshot(order.calculation).totals : null;
@@ -660,7 +667,8 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
             </div>
           ))}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <ProfitFields inputs={snapshot.inputs} inputClass={inputClass} maxMarkup={100}
+            <ProfitFields inputs={snapshot.inputs} inputClass={inputClass} maxMarkup={1_000_000_000}
+              derivedRate={derivedRate}
               onMode={(profitMode) => {
                 setSnapshot((current) => ({ ...current, inputs: { ...current.inputs, profitMode } }));
                 setDirty(true);
@@ -669,6 +677,20 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
                 setSnapshot((current) => ({ ...current, inputs: { ...current.inputs, marginPercent } }));
                 setDirty(true);
               }} />
+            <label className="text-sm font-medium">
+              {t("orders.targetTotal")} ({snapshot.currency})
+              <input type="number" min={0} max={1_000_000_000} step="0.01" className={inputClass}
+                value={targetTotalPrice ?? ""} aria-invalid={unreachable}
+                onChange={(event) => {
+                  const value = event.target.value === "" ? undefined : event.target.valueAsNumber;
+                  setSnapshot((current) => ({ ...current, inputs: { ...current.inputs, targetTotalPrice: value } }));
+                  setDirty(true);
+                }} />
+              <span className="text-xs font-normal text-slate-500 dark:text-slate-400">{t("orders.targetHelp")}</span>
+              {unreachable && <span role="alert" className="block text-xs text-red-600 dark:text-red-400">
+                {t("orders.targetDiscount")}
+              </span>}
+            </label>
             {inputFields.map(({ key, label, max }) => (
               <label key={key} className="text-sm">{t(label)}
                 <DecimalInput max={max} className={inputClass} value={snapshot.inputs[key]}
@@ -691,17 +713,23 @@ export function OrderDetail({ initialOrder, initialSnapshot, canEdit, canManageS
             <dt>{t("cost.totalPrice")}</dt><dd>{money(result.totals.totalPrice)}</dd>
           </div>
         </dl>
+        {targetTotalPrice !== undefined && !unreachable && (
+          <p className="mt-2 flex justify-between gap-3 text-sm">
+            <span>{t("orders.profitAfterDiscount")}</span>
+            <span>{money(result.totals.marginAmount - result.totals.quantityDiscountAmount)}</span>
+          </p>
+        )}
         {loss > 0 && money(loss) !== money(0) && (
           <p role="alert" className="mt-2 text-sm font-medium text-red-700 dark:text-red-400">
             {t("cost.loss", { amount: money(loss) })}
           </p>
         )}
         {canEdit && <div className="mt-5 flex flex-wrap gap-3">
-          <button type="submit" disabled={busy || outdated || !!actualDraft}
+          <button type="submit" disabled={busy || outdated || !!actualDraft || unreachable}
             className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-50">
             {busy ? t("orders.saving") : t("cost.save")}
           </button>
-          <button type="button" disabled={busy || !!actualDraft} onClick={() => void saveCalculation(true)}
+          <button type="button" disabled={busy || !!actualDraft || unreachable} onClick={() => void saveCalculation(true)}
             className="rounded-lg border border-slate-300 px-4 py-2 text-sm disabled:opacity-50 dark:border-slate-600">
             {t("orders.refreshCalculation")}
           </button>

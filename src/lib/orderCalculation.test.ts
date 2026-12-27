@@ -121,6 +121,31 @@ test("actuals add failures once and compare against discounted net revenue witho
   assert.equal(orderActualsSchema.safeParse(actuals).success, false);
 });
 
+test("order markup above 100% and a saved final price agree after shipping, discount and tax", () => {
+  const snapshot = createOrderCalculation(order, [{ print, costInputs: null }], defaultSettings);
+  snapshot.inputs = { profitMode: "markup", laborMinutes: 0, packagingCost: 0, shippingCost: 10,
+    marginPercent: 150, discountPercent: 10, vatPercent: 19 };
+  snapshot.items = [{ ...snapshot.items[0], quantity: 2, materialCost: 50, extraCost: 0, energyCost: 0, machineCost: 0 }];
+  const forward = calculateOrderSnapshot(orderCalculationSnapshotSchema.parse(snapshot)).totals;
+  assert.equal(forward.marginAmount, 150);
+  assert.ok(Math.abs(forward.totalPrice - 278.46) < 1e-8);
+  snapshot.inputs.targetTotalPrice = 278.46;
+  snapshot.inputs.marginPercent = 20;
+  const saved = orderCalculationSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot)));
+  const totals = calculateOrderSnapshot(saved).totals;
+  assert.equal(totals.totalPrice, 278.46);
+  assert.ok(Math.abs(totals.marginAmount - 150) < 1e-8);
+  assert.ok(Math.abs(totals.quantityDiscountAmount - 26) < 1e-8);
+  assert.ok(Math.abs(totals.vatAmount - 44.46) < 1e-8);
+  saved.inputs.targetTotalPrice = 107.1;
+  const loss = calculateOrderSnapshot(saved).totals;
+  assert.ok(Math.abs(compareOrderCosts(loss, plannedCosts(loss)).plannedProfit + 20) < 1e-8);
+  saved.inputs.discountPercent = 100;
+  assert.equal(orderCalculationSnapshotSchema.safeParse(saved).success, false);
+  saved.inputs.targetTotalPrice = 0;
+  assert.equal(calculateOrderSnapshot(orderCalculationSnapshotSchema.parse(saved)).totals.totalPrice, 0);
+});
+
 test("saved margin excludes shipping and cannot reach 100 percent", () => {
   const snapshot = createOrderCalculation(order, [{ print, costInputs: null }], defaultSettings);
   snapshot.inputs = { profitMode: "margin", laborMinutes: 0, packagingCost: 0, shippingCost: 10,

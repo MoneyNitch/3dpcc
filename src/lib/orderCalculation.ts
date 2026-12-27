@@ -45,11 +45,15 @@ export const orderCalculationInputsSchema = z.strictObject({
   laborMinutes: amount,
   packagingCost: amount,
   shippingCost: amount,
-  marginPercent: percent,
+  marginPercent: amount,
   profitMode: z.enum(["markup", "margin"]).optional(),
+  targetTotalPrice: amount.optional(),
   vatPercent: percent,
   discountPercent: percent,
-}).refine(validProfitRate, { path: ["marginPercent"], message: "Profit margin must be below 100%." });
+}).refine(validProfitRate, { path: ["marginPercent"], message: "Profit margin must be below 100%." })
+  .refine(({ targetTotalPrice, discountPercent }) => !targetTotalPrice || discountPercent < 100, {
+    path: ["targetTotalPrice"], message: "A positive target price requires a discount below 100%.",
+  });
 
 export const orderItemCostsSchema = z.strictObject({
   printId: z.uuid(),
@@ -141,10 +145,18 @@ export function calculateOrderSnapshot(snapshot: OrderCalculationSnapshot) {
   const laborCost = inputs.laborMinutes / 60 * snapshot.laborRatePerHour;
   const subtotal = materialTotal + extraCostsTotal + energyCost + machineCost +
     laborCost + inputs.packagingCost + inputs.shippingCost;
-  const marginAmount = profitAmount(subtotal - inputs.shippingCost, inputs);
-  const priceBeforeVat = subtotal + marginAmount;
+  const target = inputs.targetTotalPrice;
+  const reverse = target !== undefined && inputs.discountPercent < 100;
+  const targetNet = reverse ? target / (1 + inputs.vatPercent / 100) : undefined;
+  const targetBeforeDiscount = targetNet !== undefined
+    ? targetNet / (1 - inputs.discountPercent / 100)
+    : undefined;
+  const marginAmount = targetBeforeDiscount !== undefined
+    ? targetBeforeDiscount - subtotal
+    : profitAmount(subtotal - inputs.shippingCost, inputs);
+  const priceBeforeVat = targetBeforeDiscount ?? subtotal + marginAmount;
   const quantityDiscountAmount = priceBeforeVat * inputs.discountPercent / 100;
-  const vatAmount = (priceBeforeVat - quantityDiscountAmount) * inputs.vatPercent / 100;
+  const vatAmount = (targetNet ?? priceBeforeVat - quantityDiscountAmount) * inputs.vatPercent / 100;
   return {
     items,
     totals: {
@@ -152,7 +164,7 @@ export function calculateOrderSnapshot(snapshot: OrderCalculationSnapshot) {
       packagingCost: inputs.packagingCost,
       shippingCost: inputs.shippingCost,
       subtotal, marginAmount, priceBeforeVat, quantityDiscountAmount, vatAmount,
-      totalPrice: priceBeforeVat - quantityDiscountAmount + vatAmount,
+      totalPrice: reverse ? target : priceBeforeVat - quantityDiscountAmount + vatAmount,
     },
   };
 }
